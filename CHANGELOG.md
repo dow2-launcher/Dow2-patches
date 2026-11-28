@@ -4,6 +4,25 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.135 — 2026-11-28
+LiveReplay 6 (store livereplay-6), WarGood's logs 27.11 (elite-logs-1261583-20261127-203835): "Watch" of a running 3v3 automatch
+(m10) failed 4 times, the game started again for the last one - "replay start: REFUSED by the game" 5 ms after the data checksum
+was set (D6805B7D -> 819567F8), the ladder's answer whole up to its records; 1v1 watched fine. The start 0x40F526 answers only
+yes / no and the game logs nothing, so the cause was dug out by hand: the server's header (dow2-ladder gameserver/live_rec.py) set
+beside 3 players' 3v3 replays of Elite 3.2.1 (replay site) differs only in the empty slots 3 / 7 of a 6-player lobby (the
+observer seats) - the game writes them open (army 0, the team of its half), the server closed (army -1, team 0) as 1v1 / 2v2
+replays have every empty slot. The server side is fixed in dow2-ladder (fix/live-replay-3v3-slots); not yet proven in a game
+(no 3v3 watch since, 0x40F526 not taken apart).
+- A refused start now logs what the game got (common/rechead.h, plain C, every read bounded): "why:" - which part of the known
+  header check 0x42B259 fails (build 10320, the zero word, DOW2_REC, the data checksum) or "not the header check"; the steps
+  (FOLDPOST), the map (DATASDSC), the chunks, DATABASE, every slot (type, team, race, hero, army, profile, name; an empty one
+  closed / open) and a count (players per team, seats without a race, empty closed / open). The file is kept as
+  Playback\live_watch.refused.rec (the next "Watch" writes live_watch.rec again).
+- `make test`: livereplay/test/test_rechead.c - a 3v3 header built as the game writes one: open / closed empty slots, another
+  data checksum, a short file; every cut and 50000 damaged headers without a crash. On a Mac also over 5 players' replays from
+  the replay site (1v1 with 2 observers, 2v2, 3 x 3v3) under UBSan.
+- Not run in a game (no Windows here): the DLL builds with i686-w64-mingw32-gcc; the start and its refusal are as in LiveReplay 5.
+
 ## 0.2.134 — 2026-11-26
 UnitStats 0.11 (store unitstats-0.11), noofancy in the launcher's feedback 26.11 (fb 2135): "max HP is not shown in the HP bar, there
 is just a dark strip; I want it where all the other stats are, not in the HP bar".

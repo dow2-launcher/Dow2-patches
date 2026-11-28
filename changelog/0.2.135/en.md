@@ -1,0 +1,1 @@
+- Live replay (LiveReplay 6): when the game refuses to open a match you watch, the add-on log now says what the game was given (the map, every slot, which check failed) and keeps the file, so the cause can be found from your logs.

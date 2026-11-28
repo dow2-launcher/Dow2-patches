@@ -575,7 +575,7 @@
     "order": 20
   },
   "livereplay": {
-    "version": "5",
+    "version": "6",
     "dll": "LiveReplay.dll",
     "files": {
       "lrbridge.exe": "build/lrbridge.exe"
