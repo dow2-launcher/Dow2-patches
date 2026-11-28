@@ -56,6 +56,13 @@
 // (common/menu.h, shared source: the menu movie from its fscommands, the screen asked from it every 250 ms, mouse moves over the
 // menu while none comes, the movie forgotten by its own destructor): the box comes as soon as the screen is known (~1 s), stays
 // up at least 0.7 s, and is closed right before the start 0x40F526 as before. The 10 s / 3 s stay as the fallback without a screen.
+// LiveReplay 6 (27.11.2026, WarGood's log: "Watch" of a 3v3 automatch refused 4 times - "replay start: REFUSED by the game" right
+// after the data checksum was set, 1v1 watched fine): the start 0x40F526 answers only yes / no and the game logs nothing, so the
+// reason had to be dug out by hand (the server wrote the empty slots 3 / 7 of a 6-player lobby closed, the game's own 3v3 replays
+// have them open - dow2-ladder live_rec.py). A refused start now logs what the game got (common/rechead.h): which part of the known
+// header check fails (build, zero word, DOW2_REC, data checksum) or "not the header check", the steps, the map, the chunks, DATABASE
+// and every slot (type, team, race, hero, army, empty closed / open), and keeps the file as Playback\live_watch.refused.rec (the
+// next "Watch" writes live_watch.rec again) - a refused file can be set beside the game's own replays.
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600                 // CancelIoEx (Vista+) with older mingw headers
 #endif
@@ -69,7 +76,7 @@
 #include <stdarg.h>
 #include <wchar.h>
 
-#define LR_VERSION "5"
+#define LR_VERSION "6"
 // ---- DOW2.exe 3.19
 #define G_SETTINGS     0x01335A78         // +0x118 game type (0x800 playback)
 #define G_GAMEOBJ_PTR  0x01335A74         // what the replay start takes in EDX ([+4] = the settings)
@@ -134,6 +141,7 @@ static void logmsg(const char *fmt, ...) {
 static int ok(const void *p, int n) { return p && !IsBadReadPtr(p, n); }
 #define CONNBOX_LOG logmsg
 #include "../common/connbox.h"
+#include "../common/rechead.h"
 #define I32(p, o) (*(int *)((char *)(p) + (o)))
 #define P32(p, o) (*(char **)((char *)(p) + (o)))
 
@@ -496,6 +504,22 @@ static void file_fix_datacrc(void) {
     }
     CloseHandle(f);
 }
+// LiveReplay 6: the start said no - what the game got, in the log (common/rechead.h), and the file kept (the game's thread)
+static void refused_why(void) {
+    unsigned mine = ((unsigned (__cdecl *)(void))FN_DATACRC)();
+    HANDLE f = CreateFileW(g_file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) { logmsg("why: live_watch.rec not opened (error %lu)", GetLastError()); return; }
+    static unsigned char b[64 * 1024]; DWORD n = 0;                 // the header is ~2 KB; the records after it are not needed
+    if (!ReadFile(f, b, sizeof b, &n, NULL)) n = 0;
+    CloseHandle(f);
+    rechead_log(b, n, mine, logmsg);
+    wchar_t k[MAX_PATH]; size_t l = wcslen(g_file);                  // ...\Playback\live_watch.rec -> live_watch.refused.rec
+    if (l > 4 && l + 8 < MAX_PATH) {
+        wcsncpy(k, g_file, l - 4); wcscpy(k + l - 4, L".refused.rec");
+        if (CopyFileW(g_file, k, FALSE)) logmsg("the refused file kept: Playback\\live_watch.refused.rec");
+        else logmsg("the refused file not kept (error %lu)", GetLastError());
+    }
+}
 static int write_file(const wchar_t *p, const unsigned char *a, size_t an, const unsigned char *b, size_t bn) {
     HANDLE f = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;
@@ -648,7 +672,7 @@ static void game_step(void) {
         char pb[] = "playback:live_watch.rec";
         char r = ((StartPb_t)FN_START_PB)(pb, (void *)G_GAMEOBJ_PTR);
         logmsg("replay start: %s", r ? "ok - the game loads it" : "REFUSED by the game");
-        if (!r) { g_live = 0; set_state(ST_FAILED, "start"); g_session++; return; }
+        if (!r) { g_live = 0; refused_why(); set_state(ST_FAILED, "start"); g_session++; return; }
         set_state(ST_START, NULL);
     }
     if (g_state == ST_START && g_inWorld && our_playback()) {

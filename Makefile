@@ -100,6 +100,8 @@ test:
 	mkdir -p $(TESTOUT)
 	$(HOSTCC) -Wall -Wextra -O2 -o $(TESTOUT)/test_own lobbystats/test/test_own.c
 	$(TESTOUT)/test_own lobbystats/test/own_all.json
+	$(HOSTCC) -Wall -Wextra -Wno-unused-function -O2 -o $(TESTOUT)/test_rechead livereplay/test/test_rechead.c
+	$(TESTOUT)/test_rechead
 
 # the LobbyStats.dll lobby text / LoadingRatings.dll loading screen under Wine (wow64 / 32-bit prefix): make build/test_lobbystats.exe, then
 # wine build/test_lobbystats.exe build/LobbyStats.dll lobbystats/test/own_all.json   (not in CI: no Wine there)
@@ -284,7 +286,7 @@ $(OUT)/UnitStats.dll: unitstats/unitstats.c common/gfxui.h | $(OUT)
 	$(CC) $(CFLAGS) -shared -o $@ unitstats/unitstats.c -static-libgcc -Wl,--exclude-all-symbols
 
 # 06.11.2026: watch a running match of our servers as a growing replay (the spectator's side; the servers build the replay)
-$(OUT)/LiveReplay.dll: livereplay/livereplay.c common/connbox.h common/menu.h | $(OUT)
+$(OUT)/LiveReplay.dll: livereplay/livereplay.c common/connbox.h common/menu.h common/rechead.h | $(OUT)
 	$(CC) $(CFLAGS) -shared -o $@ $< -lwinhttp -lshell32 -static-libgcc
 # its pipe for a launcher outside Wine (Linux), shipped with the add-on as Elite_DLLs/lrbridge.exe
 $(OUT)/lrbridge.exe: roomjoin/rjbridge.c | $(OUT)
