@@ -4,6 +4,18 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.135 — 2026-11-29
+Fix: Elite.exe crash on Windows 11 2 (store elitefix-nowmic-3), HellRaIzeR in the launcher's feedback 28-29.11: Elite does not
+start, Elite.exe ends after 0.1 s with c0000409 (16 times in his launch trace), DOW2.exe never runs; elitefix-nowmic-2 was on.
+- Before anything else Elite.exe checks for a second copy of itself with `tasklist /FI "IMAGENAME eq Elite.exe"` through
+  boost::process (0x14000d000). boost looks tasklist up with PATH and PATHEXT; without .EXE in PATHEXT or System32 in PATH it
+  finds nothing, starts an empty program name, CreateProcess fails and the uncaught process_error ends in abort() - the same
+  c0000409 at Elite.exe+0x78da5 as the wmic check, but before the game starts. The call at 0x14001dc0e is now `xor eax,eax`
+  ("no other instance"); the launcher already keeps a second game from starting. The wmic jump of nowmic-2 stays.
+- Wine 11.20, a fresh prefix without PATHEXT: nowmic-2 crashes at 0x140078da5 after 0.1 s, nowmic-3 starts
+  `DOW2.exe -modname Elite -nomovies` from a copy of stand 1's game folder; with PATHEXT both reach the game.
+- elitefix/make_elite_exe.py builds nowmic-3 (md5 e1cb4207...) from Elite's Elite.exe (md5 ba5b6bdd...).
+
 ## 0.2.134 — 2026-11-26
 UnitStats 0.11 (store unitstats-0.11), noofancy in the launcher's feedback 26.11 (fb 2135): "max HP is not shown in the HP bar, there
 is just a dark strip; I want it where all the other stats are, not in the HP bar".
