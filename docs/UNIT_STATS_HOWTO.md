@@ -834,3 +834,17 @@ Stand 1, Elite 3.2.1 (`unitstats/stand/session_v11.sh` + `unitstats_v11.scar`, T
 | hero (Chaos Lord) max HP x1.2, HP regen x2, energy regen +0.05, max energy x1.5 | "+0.5/s" "+100%" "+20%" / "+50% max", at 3/4 size | both bars white |
 
 No fault, no watchdog line.
+
+## v12 - icons beside the coloured numbers, rows end at the stats (0.12, 29.11.2026)
+noofancy in the launcher's feedback 29.11 (fb 2199; fb 2137 27.11).
+- **The gap.** `eff_place` fills the icon rows from `[Effects] Left` (or right of the native widgets of the strip) and the stat items are
+  right aligned, the max HP / regeneration items at their left end (`layout`, v9 / v11) - so there was empty space between the last
+  icon and the first item. `layout_eff` now shifts each row of the final placement right so that it ends `[Effects] Gap` before
+  `eff_row_right` of that row (the dry run that picks two / three rows is unchanged; a shift only moves right, inside the room
+  `eff_row_left`..`eff_row_right` already clear of the cargo portraits). `[Effects] Align=left` = as 0.3-0.11.
+- **Battle Cry.** Since 0.7 `compose` got `FOLD_STAT` with BuffColors=1: damage / melee / ranged damage, cooldown, reload, range, speed,
+  sight and melee skill effects only coloured their number. With `[UnitStats] BuffIcons=1` (default) the fold leaves `FOLD_STAT` out -
+  those effects are cells again (the number keeps its colour), both in the panel and in the replay boxes. The speed number is the
+  absolute speed, the cell the per cent (Move! Move! Move!) or the addition. The card has a launcher option for the key.
+- Stand: unitstats/stand/session_v12.sh + unitstats_v12.scar (`/mnt/dow2bench/dev/unitstats12_1129`), screenshots
+  /var/www/media/dow2_shots/unitstats/v12/raw/a.

@@ -1,0 +1,1 @@
+- Unit stats: buffs such as Battle Cry show their icon with the per cent again (damage +30%, speed +25%) beside the green number, and the effect icons now stand right next to the other stats - no gap before max HP or regeneration.
