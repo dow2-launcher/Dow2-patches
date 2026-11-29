@@ -1,0 +1,1 @@
+- Win11 crash fix: Elite no longer fails to start (Elite.exe closing after a split second) on PCs where Windows cannot find its tasklist tool.
