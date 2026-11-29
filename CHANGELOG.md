@@ -4,6 +4,20 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.136 — 2026-11-29
+UnitStats 0.12 (store unitstats-0.12), noofancy in the launcher's feedback 29.11 (fb 2199, and fb 2137 27.11).
+- "There is a gap between max HP and the other stats (the same with HP regeneration)": the effect icons filled their rows from
+  `[Effects] Left` while the stat items (max HP / regeneration among them since 0.9 / 0.11) stood at the right - a hole between.
+  Each row of icons now ends at its stats; `[Effects] Align=left` = as before.
+- "Battle Cry: the buff icons are gone (Damage %, Speed...); speed is a whole number, Move! Move! Move! gives per cent - show both":
+  since 0.7 an effect that colours a number (damage, rate of fire, range, speed, sight, melee skill) had no icon of its own. It has
+  its icon with the per cent again beside the coloured number (damage "+30%" and the green DPS, speed "+25%" and the green 7.8).
+  `[UnitStats] BuffIcons=0` = as 0.7-0.11; a launcher option of the card ("bufficons", on by default). Replays the same.
+- Stand 1, Elite 3.2.1 (unitstats/stand/session_v12.sh + unitstats_v12.scar): hormagaunts with damage x1.3 + speed x1.25 - icons
+  "+30%" / "+25%", DPS 187.2 and speed 7.8 green; max HP x1.1 + damage taken x0.8 - "-40%" right beside "+10%", "-20%" beside the
+  armour; regeneration x2 + three resistances + sight x0.7 - all beside the stats; a hero with max HP, regeneration, three resistances
+  and speed - three compact rows, all four icons shown. No fault, no watchdog line.
+
 ## 0.2.135 — 2026-11-29
 Fix: Elite.exe crash on Windows 11 2 (store elitefix-nowmic-3), HellRaIzeR in the launcher's feedback 28-29.11: Elite does not
 start, Elite.exe ends after 0.1 s with c0000409 (16 times in his launch trace), DOW2.exe never runs; elitefix-nowmic-2 was on.

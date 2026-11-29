@@ -602,7 +602,7 @@
     "order": 15
   },
   "unitstats": {
-    "version": "0.11",
+    "version": "0.12",
     "dll": "UnitStats.dll",
     "default": false,
     "name": {
@@ -635,6 +635,20 @@
           "es": "También en repeticiones y como observador (iconos, escuadra elegida)",
           "fr": "Aussi en replay et en observateur (icônes, escouade choisie)",
           "de": "Auch in Replays und als Beobachter (Trupp-Symbole, gewählter Trupp)"
+        }
+      },
+      {
+        "id": "bufficons",
+        "ini": "Elite_DLLs/UnitStats.ini",
+        "section": "UnitStats",
+        "key": "BuffIcons",
+        "default": true,
+        "name": {
+          "en": "Effect icons with per cent also for buffs that colour a number (damage, speed...)",
+          "ru": "Иконки эффектов с процентом и для баффов, которые красят число (урон, скорость…)",
+          "es": "Iconos con porcentaje también para mejoras que colorean un número (daño, velocidad...)",
+          "fr": "Icônes avec pourcentage aussi pour les bonus qui colorent un chiffre (dégâts, vitesse...)",
+          "de": "Effekt-Symbole mit Prozent auch für Buffs, die eine Zahl färben (Schaden, Tempo...)"
         }
       }
     ],

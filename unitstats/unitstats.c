@@ -111,6 +111,12 @@
 // only while an effect changes it. The bar under the portrait stays the game's own (no colouring, no dark backing).
 // [UnitStats] MaxInBars=1 = as 0.7-0.10 (the bar's number coloured); the old key BarEffects (=1 in the ini every earlier
 // version shipped) is not read any more.
+// v12 / 0.12 (29.11.2026, noofancy in the launcher's feedback fb 2199 / 2137): (1) "there is a gap between max HP and the other
+// stats" - the effect icons filled their rows from [Effects] Left and the stat items (now with max HP / regeneration among them) stood
+// at the right, a hole between; each row of icons now ends at its stats ([Effects] Align=right, left = as before). (2) "Battle Cry:
+// the buff icons are gone (Damage %, Speed); speed is shown as a whole number, Move! Move! Move! gives per cent - show both": since
+// 0.7 an effect that colours a number (damage, rate of fire, range, speed, sight, melee skill) had no icon; it has its icon and per
+// cent again beside the coloured number ([UnitStats] BuffIcons=1, 0 = as 0.7-0.11).
 #include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -195,6 +201,7 @@ static const wchar_t *EICON_DEF[NEICON] = {
 static Icon g_eicon[NEICON];
 static int g_esizeC = 14;   // v4: [Effects] CompactFontSize
 static int g_effOn = 1, g_effMax = 6, g_esize = 18, g_eisize = 0, g_effX = -470, g_effGap = 14;
+static int g_effRight = 1;  // v12: [Effects] Align - right (default): each row of icons ends at the stats, no hole in between; left = as 0.3-0.11
 
 // ---------- settings: UnitStats.ini [UnitStats], [Icons], [Effects], [EffectIcons] (re-read while the game runs) ----------
 static int g_lang, g_ruSeen, g_langSeen;                  // v4: [UnitStats] Language: 0 auto (the game's own strings), 1 en, 2 ru
@@ -202,6 +209,7 @@ static int g_showEngine;                                  // v5: [UnitStats] Sho
 static int g_useSkill = 1, g_useEmod = 1, g_useLvl = 1;   // [UnitStats] GameSkill / EntityMods / LevelMul: the engine calls, each can be switched off
 static int g_enabled = 1, g_size = 22, g_isize = 0, g_offX = 0, g_offY = 0, g_perModel = 1, g_verbose = 1;
 static int g_buffColors = 1, g_barFx = 0;                  // v7: [UnitStats] BuffColors (effects colour the numbers); v11: MaxInBars (max HP / energy into the bars, as 0.7-0.10)
+static int g_buffIcons = 1;                                // v12: [UnitStats] BuffIcons - an effect that colours a number keeps its icon too ("+30%" beside the green speed); 0 = as 0.7-0.11
 static FILETIME g_iniTime;
 static int ini_int(const wchar_t *k, int def, int lo, int hi) { int v = GetPrivateProfileIntW(L"UnitStats", k, def, g_ini); return v < lo ? lo : v > hi ? hi : v; }
 static void ini_icon(const wchar_t *key, const wchar_t *def, Icon *ic) {
@@ -228,7 +236,7 @@ static void load_ini(void) {
       g_lang = !_wcsicmp(l, L"en") ? 1 : !_wcsicmp(l, L"ru") ? 2 : 0; }
     g_useSkill = ini_int(L"GameSkill", 1, 0, 1); g_useEmod = ini_int(L"EntityMods", 1, 0, 1); g_useLvl = ini_int(L"LevelMul", 1, 0, 1);
     g_showEngine = ini_int(L"ShowEngineCycle", 0, 0, 1);
-    g_buffColors = ini_int(L"BuffColors", 1, 0, 1); g_barFx = ini_int(L"MaxInBars", 0, 0, 1);
+    g_buffColors = ini_int(L"BuffColors", 1, 0, 1); g_barFx = ini_int(L"MaxInBars", 0, 0, 1); g_buffIcons = ini_int(L"BuffIcons", 1, 0, 1);
     for (int k = 0; k < NITEMS; k++) if (k != I_ARMOUR) ini_icon(ITEM_KEY[k], ITEM_DEF[k], &g_icon[k]);
     for (int k = 0; k < NARM; k++) ini_icon(ARM_KEY[k], ARM_DEF[k], &g_armIcon[k]);
     g_effOn = GetPrivateProfileIntW(L"Effects", L"Enabled", 1, g_ini) != 0;
@@ -238,6 +246,7 @@ static void load_ini(void) {
     g_eisize = GetPrivateProfileIntW(L"Effects", L"IconSize", 0, g_ini); if (g_eisize < 0 || g_eisize > 60) g_eisize = 0;
     g_effX = GetPrivateProfileIntW(L"Effects", L"Left", -470, g_ini);
     g_effGap = GetPrivateProfileIntW(L"Effects", L"Gap", 14, g_ini);
+    { wchar_t a[16]; GetPrivateProfileStringW(L"Effects", L"Align", L"right", a, 16, g_ini); g_effRight = _wcsicmp(a, L"left") != 0; }
     for (int k = 0; k < NEICON; k++) {
         wchar_t w[256]; GetPrivateProfileStringW(L"EffectIcons", EICON_KEY[k], EICON_DEF[k], w, 256, g_ini);
         char u[256]; WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, NULL, NULL);
@@ -1530,6 +1539,15 @@ static void layout_eff(void *mv) {
         return;
     }
     int fit = eff_place(g_eCompact, fs, w, n, xs, rs); g_effShown = 0; g_effPlaced = 1;
+    if (g_effRight) {                    // v12 (noofancy fb 2199: "a gap between max HP and the other stats"): each row ends at its stats
+        for (int r = 0; r < eff_rows(g_eCompact); r++) {
+            double right = eff_row_right(g_eCompact, r), end = -1e9;
+            if (right == 0) continue;
+            for (int k = 0; k < fit; k++) if (rs[k] == r) { double e = xs[k] + iconS + gapI + w[k]; if (e > end) end = e; }
+            double sh = right - g_effGap - end;
+            if (end > -1e9 && sh > 0) for (int k = 0; k < fit; k++) if (rs[k] == r) xs[k] += sh;
+        }
+    }
     double lh = 1.3 * fs + 4, rh = eff_row_h(g_eCompact);
     for (int k = 0; k < MAXEFF; k++) {
         char p[96]; int vis = k < fit;
@@ -1712,7 +1730,7 @@ static void frame(char *form) {
     }
     // v3: the effect icons; v7: without the ones a number / a bar shows, right of the native widgets of the strip
     if (g_effOn && g_effMax > 0 && haveFx) {
-        int fold = g_buffColors ? FOLD_STAT | FOLD_REGEN | (!g_barFx || g_barsOk ? FOLD_BAR : 0) : 0;   // v11: max HP / energy - stat items (MaxInBars=1: the bars)
+        int fold = g_buffColors ? (g_buffIcons ? 0 : FOLD_STAT) | FOLD_REGEN | (!g_barFx || g_barsOk ? FOLD_BAR : 0) : 0;   // v11: max HP / energy - stat items (MaxInBars=1: the bars); v12: BuffIcons - icons for the coloured numbers too
         AT("effects panel"); Cell cells[MAXEFF]; int n = compose(&fx, cells, fold);
         set_effects(mv, cells, n);
         static char last[1024]; static char *lastSq; char now[1024]; int o = 0; now[0] = 0;
@@ -1978,7 +1996,7 @@ static int rb_fill(RBox *b, char *sq, DWORD now) {
     static Effs fx; Cell cells[MAXEFF]; int n = 0;
     if (g_effOn && g_effMax > 0) {
         memset(&fx, 0, sizeof fx); fx.squad = sq; EJob ej = { sq, &fx }; g_detailN = 0; g_detail[0] = 0;
-        if (run_guarded(eff_values, &ej, "the squad's effects (replay)")) n = compose(&fx, cells, g_buffColors ? FOLD_STAT : 0);   // v7: no bar there
+        if (run_guarded(eff_values, &ej, "the squad's effects (replay)")) n = compose(&fx, cells, g_buffColors && !g_buffIcons ? FOLD_STAT : 0);   // v7: no bar there; v12: BuffIcons
     }
     rb_set(b, &st, cells, n);
     if (g_verbose && sq != b->sq)
@@ -2180,7 +2198,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID _) {
         if (GetFileAttributesExW(g_log, GetFileExInfoStandard, &a) && (a.nFileSizeHigh || a.nFileSizeLow > 2u << 20)) DeleteFileW(g_log);
     }
     load_ini();
-    logmsg("UnitStats 0.11 (DPS as the attribute editor counts it%s; selected squad's DPS / melee skill / armour / range / speed / sight and its active effects with the game's icons left of Retreat, in the game's own selection panel movie; %s; in a replay or watching a live match from an observer seat: the hovered squad icon's tooltip and the selected squad over the observer panel)", g_showEngine ? "; ShowEngineCycle=1: the engine's real cycle shown instead" : "", g_buffColors ? (g_barFx ? "BuffColors=1: effects colour the numbers (green / red), MaxInBars=1: max HP / energy in the bars under the portrait, HP / energy regeneration a stat item" : "BuffColors=1: effects colour the numbers (green / red), max HP / energy and HP / energy regeneration stat items") : "BuffColors=0: every effect an icon, numbers white");
+    logmsg("UnitStats 0.12 (DPS as the attribute editor counts it%s; selected squad's DPS / melee skill / armour / range / speed / sight and its active effects with the game's icons left of Retreat, in the game's own selection panel movie; %s; in a replay or watching a live match from an observer seat: the hovered squad icon's tooltip and the selected squad over the observer panel)", g_showEngine ? "; ShowEngineCycle=1: the engine's real cycle shown instead" : "", g_buffColors ? (g_barFx ? "BuffColors=1: effects colour the numbers (green / red), MaxInBars=1: max HP / energy in the bars under the portrait, HP / energy regeneration a stat item" : "BuffColors=1: effects colour the numbers (green / red), max HP / energy and HP / energy regeneration stat items") : "BuffColors=0: every effect an icon, numbers white");
+    logmsg("v12: BuffIcons=%d (%s), [Effects] Align=%s", g_buffIcons, g_buffIcons ? "an effect that colours a number keeps its icon too" : "as 0.7-0.11: no icon for those", g_effRight ? "right (the icons end at the stats)" : "left (as 0.3-0.11)");
     if (!g_enabled) { logmsg("disabled in UnitStats.ini"); return TRUE; }
     s2t_install();
     CloseHandle(CreateThread(NULL, 0, worker, NULL, 0, NULL));
