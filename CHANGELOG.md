@@ -4,6 +4,15 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.137 — 2026-12-02
+MMFind 0.57 (store automatch → mmfind-0.57 = the mmfind-0.56 package with this MMFind.dll), TvangeS in the launcher's feedback
+26.11-02.12 (fb 2122, 2225): "Map Preferences shows only 3 maps".
+- A Russian game names the stock maps "(2) Перегонный завод Калдериса", "(4) ...", "(6) ..."; only Elite's own maps keep "(2p)".
+  MMFind took a map for a mode only by "(2p)" / "(4p)" / "(6p)", so a Russian 1v1 Map Preferences listed just the Elite maps of the
+  pool (3 of the 6: Lugganath Glacier, Selenon Island, Seraph Palace), and the stock maps were never among the "maps" sent to the
+  ladder either. Since dow2-ladder #67 (26.11) the ladder sends the Russian names too; now "(2)" / "(4)" / "(6)" count as maps of
+  the mode as well. English games are unchanged.
+
 ## 0.2.136 — 2026-11-29
 UnitStats 0.12 (store unitstats-0.12), noofancy in the launcher's feedback 29.11 (fb 2199, and fb 2137 27.11).
 - "There is a gap between max HP and the other stats (the same with HP regeneration)": the effect icons filled their rows from
