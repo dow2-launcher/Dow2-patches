@@ -96,6 +96,8 @@
 // - A party member's Match Type is the leader's: no longer set by MMFind nor shown as the member's own saved mode.
 // - The game ending its own search by itself (a party member left) is passed to the ladder (mm/leave): before, the party's search
 //   stayed queued and the member who left stood on "Processing" until he restarted the game.
+// 0.57 (02.12.2026, TvangeS: "Map Preferences shows only 3 maps"): a Russian game's stock maps are "(2) ...", not "(2p) ..." - they
+//   were left out of Map Preferences and of the maps sent to the ladder; both forms are maps of the mode now (mode_map).
 // Hooks: Invoke 0x45DB6C (engine -> Flash, to read lists and to show our status), fscommand handler 0x681AB0 (Flash -> engine, to
 // catch the button and to send menu commands), Shark.dll shark::update (main-thread tick).
 #ifndef _WIN32_WINNT
@@ -170,7 +172,11 @@ static int max_bans(int n) { int m = (int)(0.4 * n + 0.5); return m < MAX_BANS ?
 static wchar_t g_maps[MAXMAPS][64]; static int g_nmaps;
 static unsigned char g_off[4][MAXMAPS];  // 1 = player unchecked this map for the mode
 static int map_index(const wchar_t *n) { for (int i = 0; i < g_nmaps; i++) if (!wcscmp(g_maps[i], n)) return i; return -1; }
-static int mode_map(int i, int mode) { return !wcsncmp(g_maps[i], MODE_PREFIX[mode], 4); }
+// 0.57 (TvangeS 26.11-01.12: "Map Preferences shows only 3 maps"): a Russian game names the stock maps "(2) Перегонный завод Калдериса",
+// "(4) ...", "(6) ..." (DOW2.ucs) - only Elite's own maps keep "(2p)". 0.49-0.56 took a map for a mode only by "(2p)", so a Russian
+// 1v1 list had just the Elite maps of the pool (3 of 6) and mm/native "maps" had none of the stock ones. Both forms count now.
+static const wchar_t *MODE_PREFIX_N[] = {L"(2)", L"(4)", L"(6)", L"(6)"};
+static int mode_map(int i, int mode) { return !wcsncmp(g_maps[i], MODE_PREFIX[mode], 4) || !wcsncmp(g_maps[i], MODE_PREFIX_N[mode], 3); }
 
 // ---------------- ActionScript access (Scaleform 2.x inside DOW2.exe 3.19, as in LobbyStats 0.6) ----------------
 #define FN_STR_NEW   0x00DB64D0
@@ -276,8 +282,8 @@ static char g_natLobby[48], g_natWhy[96], g_natLastCancel[32];
 // what to do, "MMFind 0.45", the queue and who is online. Shown from the moment the screen opens (a peek at mm/native: the ladder
 // answers as for Start Searching and changes nothing; again every 20 s and on a match type change while the screen is open), after
 // the click by what really happened. [MMFind] ShowMode=1 (default) / 0 = off, Lang=auto (the game's own text: Cyrillic = Russian) / ru / en.
-#define MMF_VER "0.56"
-#define MMF_VER_W L"0.56"
+#define MMF_VER "0.57"
+#define MMF_VER_W L"0.57"
 static int g_showMode = 1, g_langCfg = -1, g_lang = -1, g_modeProbe;
 static double g_mx = 1065, g_my = 590, g_msz = 30;           // panel units, see mode_make
 static volatile int g_peekWant, g_peekAns; static volatile DWORD g_peekLast; static char g_peekWhy[96];

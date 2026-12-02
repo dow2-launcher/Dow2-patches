@@ -1,0 +1,1 @@
+- Automatch: in a Russian game, Map Preferences now lists all the maps of the season, the standard ones with Russian names too (before only the Elite maps were shown).
