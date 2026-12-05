@@ -4,6 +4,14 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.138 — 2026-12-05
+Sound bug fix (store soundfix): the frame limit can no longer be "No limit" (owner 05.12.2026: always set an FPS limit;
+unlimited FPS makes the sound bug worse).
+- The soundfix "Frame limit" option drops the "0 / No limit" choice; 60 / 120 / 144 / 240 remain, default_value 144 (was 0).
+- No launcher code change: config.rs ini_value already validates a pick against the choices and falls back to the default,
+  so a player who had "No limit" gets 144 automatically on the next sync.
+- The add-on description in five languages now says a frame limit is always set (60-240 FPS, 144 by default).
+
 ## 0.2.137 — 2026-12-02
 MMFind 0.57 (store automatch → mmfind-0.57 = the mmfind-0.56 package with this MMFind.dll), TvangeS in the launcher's feedback
 26.11-02.12 (fb 2122, 2225): "Map Preferences shows only 3 maps".
