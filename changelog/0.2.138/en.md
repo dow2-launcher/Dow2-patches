@@ -1,0 +1,1 @@
+- Sound bug fix: the frame limit can no longer be set to "No limit" - a limit is always on (60 / 120 / 144 / 240 FPS, 144 by default). Unlimited FPS makes the sound bug worse. A player who had "No limit" gets 144 FPS automatically (the launcher coerces a pick that is no longer offered).
