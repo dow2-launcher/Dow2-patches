@@ -4,6 +4,16 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.139 — 2026-12-06
+New AI 41 (store newai, step 20 of the brain): the jump of the stormboyz and the assault marines leads a moving target
+(a common enemy-speed tracker for every race, not only the marines), and a free anti-tank squad hunts the nearest visible
+enemy vehicle near our army instead of wandering.
+- Only `eliteai/mod/simulation/ai/default.ai` changes (the compiled brain); the DLL and the other Lua are unchanged.
+- Verified: brain stub 389 PASS, regression 5/9 wins vs the newai-40 baseline 4/10 (+25 tickets), 0 errors/hangs, an
+  independent read-only review (SAFE TO RELEASE). CRC-safe: Lua only, no attrib/RBF change.
+- The base-siege and the tier-1 population-cap ideas tested worse in the A/B and stay off; the trukk armor was dropped
+  (the owner: the trukk is disposable). Auto-release cycle per the owner 05.12: feedback -> fix -> verify -> release -> notify.
+
 ## 0.2.138 — 2026-12-05
 Sound bug fix (store soundfix): the frame limit can no longer be "No limit" (owner 05.12.2026: always set an FPS limit;
 unlimited FPS makes the sound bug worse).
