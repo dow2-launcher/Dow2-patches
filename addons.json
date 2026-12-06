@@ -1209,7 +1209,7 @@
     }
   },
   "newai": {
-    "version": "40",
+    "version": "41",
     "dll": "EliteAI.dll",
     "files": {
       "EliteAI/main.ai": "eliteai/mod/main.ai",

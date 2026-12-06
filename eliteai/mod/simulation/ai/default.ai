@@ -8885,7 +8885,13 @@ function Brain.order(u, mode, x, y, z, why)
 	end
 	-- (step 8: no order into the circle of an enemy's base - 50_army.ai Brain.base_guard; the retreat, the refill and a
 	-- cast on itself name no place)
-	if Brain.base_guard ~= nil and mode ~= 3 and mode ~= 6 and mode ~= 14 and mode ~= 16 and mode ~= 17 and mode ~= 19 and mode ~= 20 and mode ~= 21 and mode < 300 then
+	-- (step 20, G2: a POSITION cast (ABIL_POS 100-199) does not move the squad - the mortar bombs the base turret from
+	-- the rally outside its reach; it is not an order into the circle. Exempt ONLY the cast aimed at the current base
+	-- siege task's turret, and only under Brain_BaseSiege, so with the key off (or any other cast) every order is
+	-- judged exactly as newai-40.)
+	if Brain.base_guard ~= nil and mode ~= 3 and mode ~= 6 and mode ~= 14 and mode ~= 16 and mode ~= 17 and mode ~= 19 and mode ~= 20 and mode ~= 21 and mode < 300
+		and not (mode >= 100 and mode < 200 and Brain.num("BaseSiege", 0) >= 1 and Brain.army ~= nil and Brain.army.sg ~= nil
+			and Brain.army.sg.base and Brain.d2(x, z, Brain.army.sg.x, Brain.army.sg.z) <= 6) then
 		local tx, tz = x, z
 		if mode == 4 or mode == 8 or mode >= 200 then
 			local e = Brain.en_by_id and Brain.en_by_id[x] or nil
@@ -8904,6 +8910,16 @@ function Brain.order(u, mode, x, y, z, why)
 		end
 		if tx ~= nil and (deep or Brain.base_guard(u, tx, tz)) then
 			Brain.st.base_refused = (Brain.st.base_refused or 0) + 1
+			-- (step 20, G2: the army presses at the base's turret wall - remember the place and since when, for the
+			-- siege task of siege_find; Brain_BaseSiege=0: nothing is recorded, newai-40)
+			if Brain.num("BaseSiege", 0) >= 1 then
+				local bw = Brain.base_wall
+				if bw == nil or now - bw.last > 15 or Brain.d2(bw.x, bw.z, tx, tz) > 40 then
+					Brain.base_wall = { x = tx, z = tz, t0 = now, last = now }
+				else
+					bw.last = now
+				end
+			end
 			Brain.say("ORD", "base|" .. u.id, 10, { u.id, Brain.short(u.key), "REFUSED", verb(mode), Brain.f0(tx), Brain.f0(tz), "why", "the place is under the turrets of the enemy's base", "-", table.concat(why or { "-" }, " ") }, "base")
 			return false
 		end
@@ -12965,6 +12981,12 @@ function C.pick(W, S, E, again)
 	-- the hour of tier 2 on, and at tier 2 and above, while no squad of tier 2 or higher stands or is on its way, a
 	-- squad of tier 1 is a candidate only when 'pop' of the population stays free after it. Not with a fight at home,
 	-- not while recovering. Log: the reason of the KEEP line. Brain_EconTierRoom=0: off.
+	-- (step 20 G4, Orca fb 1890 item 1: 'an ork must not go past the 50 limit at tier 1 - make it a hard rule'; his log:
+	-- 'population 52 of 100' while still at tier 1. The orks at tier 1: a squad is a candidate only while the population
+	-- stays at T1PopCap (50) or under after it - the engine's own room (popmax) is not the limit he asks for.
+	-- Brain_T1PopCap=0 (the default until the step's A/B): off, the room is the engine's as before.)
+	local t1cap = 0
+	if s_current_race == "orks" and (S.tier or 1) <= 1 and Brain.num("T1PopCap", 0) > 0 then t1cap = Brain.num("T1PopCap", 0) end
 	local t1_room = 0
 	if P.tier_room ~= nil and Brain.num("EconTierRoom", 1) >= 1 and not S.opening and not S.home_fight and Brain.economy.recover == nil
 		and (S.tier >= 2 or S.researching or (S.next_tier_t ~= nil and W.now >= S.next_tier_t - Brain.num("EconTierRoomLead", P.tier_room.lead or 60))) then
@@ -13157,6 +13179,10 @@ function C.pick(W, S, E, again)
 				and not (S.tier_first and (d.t or 1) >= S.tier) then v = 0 end   -- (step 13: the first squad of the tier we are at is not held by the room of the next tier's)
 			if S.tier_only and (d.t or 1) < S.tier then v = 0 end              -- (step SM-3, 30_economy.ai: above the line of the upkeep only a squad of the tier we are at)
 			if t1_room > 0 and (d.t or 1) < 2 and (d.pop or 0) > (S.popmax or 0) - (S.pop or 0) - t1_room then v = 0 end   -- (step 15: the room of the tier 2 squad)
+		if t1cap > 0 and (S.pop or 0) + (d.pop or 0) > t1cap then   -- (step 20 G4: the orks' hard 50 at tier 1)
+			v = 0
+			Brain.say("COMP", "t1cap", 120, { "T1CAP", "why", "the orks at tier 1: " .. (S.pop or 0) .. " of the population taken, " .. (d.pop or 0) .. " more would pass the hard " .. t1cap }, "cap")
+		end
 			if open_key ~= nil then
 				if key == open_key then v, why = 1000, "the people's opening" else v = 0 end
 			end
@@ -13685,6 +13711,9 @@ do
 --     clearly stronger - ATTACK it, else the march goes on.
 
 Brain.army = {}
+-- (step 20 G3: the measured speed of every enemy squad seen - the common tracker, once a second in A.update;
+-- 70_abilities.ai leads a jump's landing by it; 65_race_sm.ai's SM.track is this same table)
+Brain.track = {}
 local A = Brain.army
 A.st = {}
 A.stats = { retreat = 0, home = 0, step = 0, leave = 0, charge = 0, verdicts = 0, mem_in = 0, mem_out = 0, loner = 0, not_ours = 0, young = 0 }
@@ -16069,6 +16098,48 @@ local function fist(W, taken)
 			end
 		end
 	end
+	-- Step 20 (G1, Orca fb 1880 items 13-15/18: 'the tankbustas were built and forgotten - they march with the fist and
+	-- never go for the machines'; fb 1408: 'bring the anti-tank to the enemy's vehicles WITH the army, not alone').
+	-- A free anti-tank squad (the profile's role 'av', on foot, fit, out of a fight, not shot at) goes for the nearest
+	-- VISIBLE enemy vehicle within AtvHuntR (90 m) - but only when the vehicle stands within AtvHuntSupport (70 m) of
+	-- our army's centre or of another of our squads, so the hunter does not run off alone into the enemy. The order is
+	-- ATTACK on the vehicle; it is taken before the fist stages it. Brain_AtvHunt=0: off (newai-40).
+	-- (step 20: enabled - the A/B s20_g1 was neutral, the stub verifies the hunt; the anti-tank squad no longer wanders.)
+	if Brain.num("AtvHunt", 1) >= 1 then
+		local cen = A.centre or W.home
+		for _, u in ipairs(W.army) do
+			local role = Brain.roles.of(u)
+			if not taken[u.id] and role == "av" and not u.veh and (u.eff or 0) >= 0.5 and u.fight == nil and not u.retreating and not u.hit then
+				local bv, bd
+				for _, e in ipairs(W.en) do
+					if e.veh and not e.retreating then
+						local d = d2(u.x, u.z, e.x, e.z)
+						if d <= Brain.num("AtvHuntR", 90) and (bd == nil or d < bd) then
+							local sup = (cen ~= nil and d2(e.x, e.z, cen.x, cen.z) <= Brain.num("AtvHuntSupport", 70))
+							if not sup then
+								for _, w in ipairs(W.army) do if w.id ~= u.id and d2(e.x, e.z, w.x, w.z) <= Brain.num("AtvHuntSupport", 70) then sup = true; break end end
+							end
+							if sup then bv, bd = e, d end
+						end
+					end
+				end
+				if bv ~= nil then
+					-- (step 20, the independent review F2: mark the hunter taken only when the ATTACK order is accepted -
+					-- a refusal, e.g. the vehicle inside the enemy base circle, must not park the squad out of the fist.)
+					local ok = Brain.order(u, O.ATTACK, bv.id, 0, 0, { "hunt the machine", bv.id, Brain.short(bv.key), "dist", f0(bd) })
+					if ok then
+						taken[u.id] = true
+						local st = A.st[u.id]
+						if st == nil or st.mode ~= "hunt" or st.key ~= bv.id then
+							A.stats.hunt = (A.stats.hunt or 0) + 1
+							Brain.log("ARMY", "squad", u.id, Brain.short(u.key), "HUNT", "machine", bv.id, Brain.short(bv.key), "dist", f0(bd), "why", "its trade is armour: the enemy's machine is its target, the army is near")
+						end
+						A.st[u.id] = { mode = "hunt", key = bv.id, t = now }
+					end
+				end
+			end
+		end
+	end
 	-- Step 8: REPAIR (Malum fb 985: 'the dread sits at the base damaged for a long time and nobody repairs it'). A machine
 	-- of ours that stands at home below RepairHP (0.9) and is not shot at gets the nearest free squad that can repair
 	-- (the profile's 'repair': orks - the sluggas and the mek) within RepairR (70 m): the repair ability on the machine,
@@ -16670,6 +16741,34 @@ local function siege_find(W)
 		local p, s = siege_point(tu.x, tu.z, Brain.num("TurretR", 42), W)
 		if p ~= nil then cand({ kind = "turret", key = tu.key, x = tu.x, y = tu.y or 0, z = tu.z, hp = tu.hp }, p, s + 500) end
 	end
+	-- Step 20 (G2, Orca fb 1889: 'the army goes round the turret and does nothing, forgets the attack'; his log: 29 REFUSED
+	-- MOVE of the warboss at one wall): the base's turrets are not in W.turrets on purpose (step 6 bench: counting them
+	-- always made the brain weaker), so a march/fight objective behind them is refused for ever and the army stands at
+	-- the edge. WHEN THE ARMY ACTUALLY PRESSES at one wall (Brain.base_wall of 00_core: refusals for BaseSiegeWait 20 s,
+	-- fresh within BaseSiegeFresh 10 s), the blocking base turret becomes a siege target of its own - the counter
+	-- (the tankbustas' mortar, rng 65, from the rally 54 m; a machine walks in) takes it, the rest covers.
+	-- Brain_BaseSiege=0: no base candidate, newai-40.
+	if Brain.num("BaseSiege", 0) >= 1 then
+		local bw = Brain.base_wall
+		if bw ~= nil and now - bw.last <= Brain.num("BaseSiegeFresh", 10) and now - bw.t0 >= Brain.num("BaseSiegeWait", 20) then
+			local bt, bd
+			for _, tu in ipairs(W.base_turrets or {}) do
+				local d = d2(bw.x, bw.z, tu.x, tu.z)
+				if d <= Brain.num("TurretR", 42) + Brain.num("BaseTurPad", 6) + 25 and (bd == nil or d < bd) then bt, bd = tu, d end
+			end
+			if bt ~= nil then
+				local p, s = siege_point(bt.x, bt.z, Brain.num("TurretR", 42), W)
+				local c = { kind = "turret", key = bt.key, x = bt.x, y = bt.y or 0, z = bt.z, hp = bt.hp, base = true }
+				if p ~= nil then
+					c.pkey, c.pvp, c.pwhat = p.key, p.vp and true or false, "the base's turret wall over the " .. (p.vp and "victory point" or (p.pow and "power point" or "requisition point"))
+				else
+					c.pkey, c.pvp, c.pwhat = "wall " .. bt.key, false, "the base's turret wall"
+				end
+				local sc = (s or 0) + 600
+				if bs == nil or sc > bs then best, bs = c, sc end
+			end
+		end
+	end
 	for _, q in ipairs(A.zones or {}) do
 		if now - q.t <= Brain.num("SiegeZoneSecs", 20) then
 			local teams, rng = 0, 0
@@ -16686,6 +16785,10 @@ end
 -- is the task's target still there? (and its place, its health)
 local function siege_alive(sg, W)
 	if sg.kind == "turret" then
+		if sg.base then
+			for _, tu in ipairs(W.base_turrets or {}) do if tu.key == sg.key then sg.hp = tu.hp; return true end end
+			return false
+		end
 		for _, tu in ipairs(W.turrets or {}) do if tu.key == sg.key then sg.hp = tu.hp; return true end end
 		return false
 	end
@@ -16764,6 +16867,26 @@ local function siege_rally(sg, W)
 	-- (not on the ground of another turret, not at the enemy's base: then straight on our side)
 	local bad = (A.base_of(rx, rz, W, Brain.num("BaseKeepR", 55) + 15) ~= nil)
 	for _, tu in ipairs(W.turrets or {}) do if tu.key ~= sg.key and d2(tu.x, tu.z, rx, rz) <= Brain.num("TurretR", 42) then bad = true end end
+	-- (step 20, G2: the rally of a BASE turret must stand outside every base turret's reach - they cluster around the
+	-- HQ; the distance is kept (the mortar casts from rng 65, the rally is 54 m), the direction is turned towards home
+	-- by up to 50 degrees each way until the place is clear; no clear place - no rally, the task is not gathered)
+	if sg.base then
+		local function base_bad(x, z)
+			if A.base_of(x, z, W, Brain.num("BaseKeepR", 55) + 15) ~= nil then return true end
+			for _, tu in ipairs(W.base_turrets or {}) do if d2(tu.x, tu.z, x, z) <= Brain.num("TurretR", 42) + Brain.num("BaseTurPad", 6) then return true end end
+			return false
+		end
+		if base_bad(rx, rz) then
+			local found = false
+			for _, ang in ipairs({ 25, -25, 50, -50 }) do
+				local ca, sa = math.cos(math.rad(ang)), math.sin(math.rad(ang))
+				local nx, nz = ax * ca - az * sa, ax * sa + az * ca
+				local qx, qz = sg.x + nx * dist, sg.z + nz * dist
+				if not base_bad(qx, qz) then rx, rz, ax, az, found = qx, qz, nx, nz, true; arc = "the rally is turned " .. ang .. " degrees off the wall: the other base turrets do not reach it"; break end
+			end
+			if not found then return nil end
+		end
+	end
 	if bad and o ~= nil and false then
 		local bx, bz = o.x - sg.x, o.z - sg.z
 		local bl = math.max(math.sqrt(bx * bx + bz * bz), 1)
@@ -16966,7 +17089,11 @@ function A.siege(W, taken)
 				end
 			end
 			if not cast and not (Brain.abilities ~= nil and Brain.abilities.busy ~= nil and Brain.abilities.busy[u.id] ~= nil and now - Brain.abilities.busy[u.id] < Brain.num("CastBusySecs", 2)) then
-				Brain.order(u, O.ATTACK_BLD, sg.x, sg.y or u.y, sg.z, { "siege: the turret at", sg.key, "hp", f2(sg.hp or 1), "dist", f0(du) })
+				-- (step 20, G2: an infantry counter does not walk into the base turret's own reach - the order would be
+				-- refused (base_guard); it bombs from the rally with its cast, a machine walks in)
+				if not (sg.base and not u.veh) then
+					Brain.order(u, O.ATTACK_BLD, sg.x, sg.y or u.y, sg.z, { "siege: the turret at", sg.key, "hp", f2(sg.hp or 1), "dist", f0(du) })
+				end
 			elseif cast and Brain.abilities.busy ~= nil then Brain.abilities.busy[u.id] = now end
 		elseif not taken[u.id] and u.fight == nil then
 			taken[u.id] = true
@@ -17093,6 +17220,27 @@ function A.update(W)
 	end
 	-- (every squad of ours, builders too: with the engine's own retreat switched off - Brain_RetreatLock, elite.scar - nobody
 	-- else will send a dying squad home)
+	-- (step 20 G3, Orca fb 1880 items 8/10: the stormboyz jump past a moving target - the landing lead of step 17
+	-- (70_abilities.ai) had no measured speed outside the marines: only SM.tick tracked, and the orks have no prof.tick.
+	-- The tracker is common now: every enemy squad seen, once a second, every race - the same numbers as the marines'
+	-- (smoothed 0.5, kept 4 s without a sight). Brain_TrackAll=0: the marines' own tick only, as step 19.
+	-- (step 20: enabled - the A/B s20_a4 vs s20_g3: 5/9 wins, tickets 112:216 vs 4/10, 87:217.)
+	if Brain.num("TrackAll", 1) >= 1 then
+		local tr = Brain.track
+		local now = W.now
+		for _, e in ipairs(W.en) do
+			local t = tr[e.id]
+			if t ~= nil and now > t.t and now - t.t <= 2.5 then
+				local dt = now - t.t
+				local vx, vz = (e.x - t.x) / dt, (e.z - t.z) / dt
+				t.vx, t.vz = 0.5 * (t.vx or vx) + 0.5 * vx, 0.5 * (t.vz or vz) + 0.5 * vz
+				t.x, t.z, t.t = e.x, e.z, now
+			elseif t == nil or now > t.t then
+				tr[e.id] = { x = e.x, z = e.z, t = now }
+			end
+		end
+		for _, id in ipairs(Brain.keys(tr)) do if now - tr[id].t > 4 then tr[id] = nil end end
+	end
 	-- (step SM-1: the race's own second, if its profile has one - prof.tick(W, taken): what it tracks and orders before the
 	-- common rules look at the squads. 65_race_sm.ai. No other profile has the field.)
 	do
@@ -19294,6 +19442,9 @@ R.PROFILES = {
 				["race_ork/vehicles/ork_deff_dread"] = { "ork_deff_dread_burna" },
 				["race_ork/vehicles/ork_looted_tank"] = { "ork_tank_armor" },
 				["race_ork/vehicles/ork_battlewagon"] = { "ork_tank_armor" },
+				-- (step 20 G5, Orca fb 1880 item 16 'did not give the trukk its armor' - REVERTED, the owner 05.12: the trukk is
+				-- disposable, it dies as soon as anti-tank appears; nobody builds it, the armor is money wasted. The ork tank's
+				-- armor (above) is worth it, but under what conditions is not known yet.)
 			},
 			-- what breaks a set-up team (grenades, a jump onto it): asked for when one is seen (40_composition.ai)
 			breakers = { ["race_ork/troops/ork_stikkbommas"] = true, ["race_ork/troops/ork_stormboy"] = true },
@@ -19750,7 +19901,9 @@ if P == nil then return end
 local d2 = Brain.d2
 local O = Brain.ORD
 local K = R.ABIL
-Brain.sm = { track = {}, setup = {}, said = {}, st = { kite = 0, cap_ret = 0, setup_ret = 0, hold = 0, cover_step = 0, lead = 0, lead_ret = 0, nochase = 0, heal = 0, fix = 0 } }
+-- (step 20 G3: SM.track is the common Brain.track - 50_army.ai A.update fills it for every race with Brain_TrackAll=1;
+-- this tick's own tracker below stays for Brain_TrackAll=0 and is a no-op in a second the common one already ran)
+Brain.sm = { track = Brain.track, setup = {}, said = {}, st = { kite = 0, cap_ret = 0, setup_ret = 0, hold = 0, cover_step = 0, lead = 0, lead_ret = 0, nochase = 0, heal = 0, fix = 0 } }
 local SM = Brain.sm
 local function num(k, d) return Brain.num(k, d) end
 local function f0(v) return Brain.f0(v) end
@@ -19909,6 +20062,10 @@ E.upg[ASM] = { "sm_assault_squad_sergeant", "melta_bombs" }
 E.upg["race_marine/troops/sm_sternguard_veteran"] = {}
 E.upg["race_marine/troops/sm_terminator"] = { "sm_cyclone_missile_launcher", "sm_assault_cannon" }
 E.upg["race_marine/troops/sm_terminator_assault"] = { "sm_lightning_claws" }
+-- (step 20 G6 REVERTED: the librarian's upgrade list { sm_lib_force_staff, sm_lib_psychic_hood } already exists in the SM
+-- econ.upg table, 60_roles.ai:417, since step 8 - E = P.econ aliases it, so re-assigning it here was a no-op. Orca fb 1895
+-- item 12 'no upgrades on the librarian' is NOT closed by this step; the root cause is elsewhere - clock priority, the
+-- librarian's mortality, or an older version. Left open for a later step.)
 
 -- ---- the globals of Elite 3.2.1 (ability/pvp/race_marine/globals; who has which - ebps/pvp/race_marine/heroes/*) ----------
 --   every hero   sm_spawn_drop_pod            tier 2: 450 requisition + 35 power + 150 red, at a place - sternguard veterans
@@ -21034,13 +21191,14 @@ function B.on_charge(u, role, target, dist, F, W)
 			if c.kind == "pos" then
 				-- Step 17 (Orca fb 1550 item 8: 'the landing of the assault marines' jump must be matched with where the enemy squad
 				-- is GOING; onto a set-up team the jump goes straight at it, to knock down as many models as it can'). THE LANDING
-				-- LEADS A MOVING TARGET: by its measured speed (the race's tracker - 65_race_sm.ai SM.track) the place it will be
-				-- at in JumpLeadSecs (1.5 s: the flight), JumpLeadMax (12 m) ahead at most, when it walks JumpLeadMinSpeed (2 m a
-				-- second) and more and does not run home; the place must be in the jump's window and off the ground of the
+				-- LEADS A MOVING TARGET: by its measured speed (the common tracker - 50_army.ai A.update, Brain.track; step 20 G3:
+				-- every race, not only the marines - Orca fb 1880 items 8/10, the stormboyz jumped past a moving target) the place
+				-- it will be at in JumpLeadSecs (1.5 s: the flight), JumpLeadMax (12 m) ahead at most, when it walks JumpLeadMinSpeed
+				-- (2 m a second) and more and does not run home; the place must be in the jump's window and off the ground of the
 				-- enemy base's turrets (else the target's own place). A set-up team stands: the jump lands ON it.
 				-- Brain_JumpLead=0: at the target's place, as step 16.
 				local lx, lz = target.x, target.z
-				local tr = Brain.sm ~= nil and Brain.sm.track ~= nil and Brain.sm.track[target.id] or nil
+				local tr = Brain.track ~= nil and Brain.track[target.id] or nil
 				if Brain.num("JumpLead", 1) >= 1 and tr ~= nil and tr.vx ~= nil and not target.retreating and not (target.d ~= nil and target.d.setup == 1) then
 					local sp = math.sqrt(tr.vx * tr.vx + tr.vz * tr.vz)
 					if sp >= Brain.num("JumpLeadMinSpeed", 2) and sp <= 12 then
