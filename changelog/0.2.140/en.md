@@ -1,0 +1,1 @@
+- New AI 42. Orks and Space Marines count queued Lootas and Devastators and remember lost generator farms after a brief recapture. Nobz and Librarians get priority for their first upgrade after 30 seconds. The Apothecary uses Angels of Death when infantry are under fire. The AI stops saving for call-ins that exceed the population limit.

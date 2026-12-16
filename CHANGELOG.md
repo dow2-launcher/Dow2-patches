@@ -4,6 +4,11 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.140 — 2026-12-16
+New AI 42 (store newai, step 21)
+- New AI 42. Orks and Space Marines count queued Lootas and Devastators and remember lost generator farms after a brief recapture. Nobz and Librarians get priority for their first upgrade after 30 seconds. The Apothecary uses Angels of Death when infantry are under fire. The AI stops saving for call-ins that exceed the population limit.
+- Only the compiled default.ai changes. The DLL and game attributes are unchanged.
+
 ## 0.2.139 — 2026-12-06
 New AI 41 (store newai, step 20 of the brain): the jump of the stormboyz and the assault marines leads a moving target
 (a common enemy-speed tracker for every race, not only the marines), and a free anti-tank squad hunts the nearest visible

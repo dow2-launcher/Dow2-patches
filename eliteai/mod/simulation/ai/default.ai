@@ -10195,17 +10195,24 @@ function L.farm_note(W)
 				if f == nil then f = { t0 = now }; L.farms[p.key] = f end
 				if f.lost ~= nil then
 					Brain.log("PLAN", "farm", p.key, "BACK", "why", "our power point is ours again", "it was away", Brain.f0(now - f.lost), "s")
+					-- A brief recapture must not erase a mature farm on the next decap.
+					if Brain.num("FarmRefresh", 1) >= 1 and L.farm_lost(p, now) then f.back = now end
 					f.lost, f.t0 = nil, now
 				end
 				f.held = now - f.t0
 			elseif f ~= nil and f.lost == nil then
-				if (f.held or 0) >= Brain.num("FarmMinSecs", 45) then
-					f.lost = now
+				if (f.held or 0) >= Brain.num("FarmMinSecs", 45) or (f.back and Brain.num("FarmRefresh", 1) >= 1) then
+					f.lost, f.back = now, nil
 					Brain.log("PLAN", "farm", p.key, "LOST", "why", "our power point (ours for " .. Brain.f0(f.held) .. " s) is " .. (p.enemy and "the enemy's" or "nobody's") ..
 						" now: it is worth " .. Brain.f0(Brain.num("ObjFarmK", 3)) .. " x for " .. Brain.f0(Brain.num("FarmSecs", 240)) .. " s, taken back by a capture first")
 				else L.farms[p.key] = nil end
 			end
 		end
+	end
+	-- Refresh from sightings before selecting an objective, even if no squad
+	-- is currently considering razing the generator (Orca 1895, marks 4/8/9/11).
+	if Brain.num("FarmRefresh", 1) >= 1 then
+		for _, b in ipairs(W.blds or {}) do L.own_gen(b, W) end
 	end
 end
 -- is this point our farm that was lost not long ago?
@@ -12057,8 +12064,11 @@ function E.update(W)
 					and now - st.t >= (g.recharge or 180) and now - st.no >= Brain.num("EconCallinRetrySecs", 30) and not S.home_fight then
 					local to = (g.at == "fist" and Brain.army ~= nil and Brain.army.centre) or W.home
 					if to ~= nil then
-						local afford = (S.req - S.keep_req >= g.req + Brain.num("EconCallinFree", g.free or 0) and S.pow - S.keep_pow >= (g.pow or 0)
-							and S.popmax - S.pop - (g.pop or 0) >= Brain.num("EconCallinRoom", g.room or 0))
+						-- A missing population slot cannot be saved up. On Ashes of Typhon
+						-- the drop pod held 450 req away from a librarian at 85/100.
+						local room = S.popmax - S.pop - (g.pop or 0) >= Brain.num("EconCallinRoom", g.room or 0)
+						local money_short = S.req - S.keep_req < g.req + Brain.num("EconCallinFree", g.free or 0) or S.pow - S.keep_pow < (g.pow or 0)
+						local afford = room and not money_short
 						local res, pbg = Brain.abilities.callin_look(g)
 						if res == "cannot" and not afford then
 							-- (the price is not there: for the kommandos it is kept - the wish below only keeps; the gretchin wait for free money)
@@ -12067,8 +12077,7 @@ function E.update(W)
 							-- 'bought' nothing and held 650 / 100 of the purse for good. With a profile that counts the upkeep the
 							-- price is kept only while it is the money that is missing. The fix goes with the profile's field, not with
 							-- the key Brain_EconUpkeep: the upkeep is off by default, the bug is not - bench sm3f_noup, 120 such 'buys'.)
-							local money_short = (S.req - S.keep_req < g.req + Brain.num("EconCallinFree", g.free or 0) or S.pow - S.keep_pow < (g.pow or 0))
-							if g.keep and (P.upkeep == nil or money_short) then wish(S, "callin", g.name, g.req, g.pow or 0, "a squad for the red resource: " .. g.name .. " (" .. Brain.f0(S.red) .. " of the red there)", true, function() end) end
+							if g.keep and (room or Brain.num("CallinPopGuard", 1) < 1) and (P.upkeep == nil or money_short) then wish(S, "callin", g.name, g.req, g.pow or 0, "a squad for the red resource: " .. g.name .. " (" .. Brain.f0(S.red) .. " of the red there)", true, function() end) end
 						elseif res == "ok" and not afford then
 							-- (the engine could, our purse keeps the money for something before it: not now)
 						elseif res == "ok" then
@@ -12529,18 +12538,24 @@ function E.update(W)
 	-- share it. A line squad of the profile's 'upg_each' (the boyz) that has stood EconUpgEachSecs (30 s) without any
 	-- upgrade gets its first one now, ahead of the clock (the clock then waits until it catches up; the same purse
 	-- rules, the tier's power guard). Brain_EconUpgEach=0: as step 10.1.)
-	local each_u
+	-- A string in upg_each enables the priority by a separate key. Only the squad
+	-- that has waited long enough can spend its extra slot (Orca 1880/1895).
+	local each_due
 	local upg_clock = upg_want
 	if krew_u == nil and P.upg_each ~= nil and Brain.num("EconUpgEach", 1) >= 1 and now >= P.upg_first and not t1_few then
 		E.seen = E.seen or {}
 		for _, u in ipairs(W.own) do
-			if P.upg_each[u.key] then
+			local rule = P.upg_each[u.key]
+			if rule == true or (type(rule) == "string" and Brain.num(rule, 1) >= 1) then
 				E.seen[u.id] = E.seen[u.id] or now
-				if each_u == nil and not u.retreating and (E.upg[u.id] or { n = 0 }).n == 0 and now - E.seen[u.id] >= Brain.num("EconUpgEachSecs", 30) then each_u = u end
+				if not u.retreating and (E.upg[u.id] or { n = 0 }).n == 0 and now - E.seen[u.id] >= Brain.num("EconUpgEachSecs", 30) then
+					each_due = each_due or {}
+					each_due[u.id] = true
+				end
 			end
 		end
 		upg_clock = upg_want
-		if each_u ~= nil then upg_want = math.max(upg_want, E.n.upg + 1) end
+		if each_due ~= nil then upg_want = math.max(upg_want, E.n.upg + 1) end
 	end
 	if t1_few then upg_want = math.min(upg_want, Brain.num("DocT1Upg", 2)) end      -- (step 12: tier 2 first)
 	-- (step 12: 'mel2' - an upgrade that is for two melee squads of ours or more: the weirdboy's Warpath)
@@ -12566,7 +12581,7 @@ function E.update(W)
 				if prefs ~= nil and P.upg_key ~= nil and P.upg_key[u.key] ~= nil and Brain.num(P.upg_key[u.key], 1) < 1 then prefs = nil end
 				if prefs ~= nil and not krew_ok and P.upg_key ~= nil and P.upg_key[u.key] == "GrotKrew" then prefs = nil end   -- (step 11: no machine of ours, no Krew)
 				if krew_u ~= nil and u.id ~= krew_u.id then prefs = nil end
-				if only_each and not (P.upg_each[u.key] and (E.upg[u.id] or { n = 0 }).n == 0) then prefs = nil end   -- (step 11: a boyz squad without any first)
+				if only_each and not each_due[u.id] then prefs = nil end
 				if prefs ~= nil and (en_veh or 0) >= 1 and P.upg_veh ~= nil and P.upg_veh[u.key] ~= nil then prefs = P.upg_veh[u.key] end
 				-- Step 15 (Orca fb 1512 item 5: 'why no shotguns on the scouts against sluggas - what priority does it choose by?';
 				-- his log: the first scout squad got its shotguns at 13:07, the second - sniper rifles at 17:13: the list is
@@ -12627,11 +12642,11 @@ function E.update(W)
 				end
 			end
 		end
-		find(each_u ~= nil)
-		each_bought = (each_u ~= nil and best ~= nil)
-		if best == nil and each_u ~= nil and Brain.num("EconUpgEachOnly", 0) < 1 and E.n.upg < upg_clock then find(false) end
+		find(each_due ~= nil)
+		each_bought = (each_due ~= nil and best ~= nil)
+		if best == nil and each_due ~= nil and Brain.num("EconUpgEachOnly", 0) < 1 and E.n.upg < upg_clock then find(false) end
 		if best ~= nil then
-			local why = each_bought and ("the first upgrade of a boyz squad that has none, ahead of the clock (" .. (E.n.upg + 1) .. ") for ") or ("upgrade " .. (E.n.upg + 1) .. " of " .. upg_want .. " by the clock for ")
+			local why = each_bought and ("first squad upgrade ahead of the clock (" .. (E.n.upg + 1) .. ") for ") or ("upgrade " .. (E.n.upg + 1) .. " of " .. upg_want .. " by the clock for ")
 			local why2 = ""
 			if uclass ~= nil and P.upg_by ~= nil and P.upg_by[best.key] ~= nil and P.upg_by[best.key][uclass] ~= nil then why2 = " - against the enemy's " .. uclass .. " (" .. tostring(uclass_why) .. ")" end
 			-- (step 15, the analysis, cause 8: 'the first squad got its shotguns only at 13:07 - the upgrades waited behind the
@@ -12926,6 +12941,15 @@ function C.pick(W, S, E, again)
 			if (u.d.t or 1) >= S.tier and u.d.arm ~= "cmd" then top = top + 1 end
 		end
 	end
+	-- Orca 1890/1895: a team in production uses a slot, but only
+	-- squads already on the field count as its supporting line.
+	local line = S.squads - setups
+	if Brain.num("CompSetupPending", 1) >= 1 then
+		for _, q in ipairs(E.pending) do
+			local d = Brain.UNITS[q.key]
+			if d ~= nil and d.setup == 1 then setups = setups + 1 end
+		end
+	end
 	-- the opening squads are the people's, not a choice of this module: they count CompOpenSameK (0.5) each against one
 	-- more of their kind (the verifier, 13.11: the two opening shootas divided every later shoota by 3)
 	local open_n = {}
@@ -13106,7 +13130,7 @@ function C.pick(W, S, E, again)
 			-- a set-up team needs a line in front of it - one, a second only with CompSetup2Squads (5) other squads; a squad
 			-- whose trade is machines (the profile's role 'av') waits until one is seen, or until the hour machines are
 			-- likely (CompAvLikelySecs 480) - then one.
-			if d.setup == 1 and Brain.num("CompSetupCap", 1) >= 1 and (setups >= 2 or (setups >= 1 and S.squads - setups < Brain.num("CompSetup2Squads", 5))) then v = 0 end
+			if d.setup == 1 and Brain.num("CompSetupCap", 1) >= 1 and (setups >= 2 or (setups >= 1 and line < Brain.num("CompSetup2Squads", 5))) then v = 0 end
 			-- (step SM-1, P.max_kind: no more squads of a kind than the plan allows - the marines' scouts are capturers, two
 			-- squads of them are enough: the brain of step 8 bought 47 in 24 games as 'strength per cost' and lost 194 models of them)
 			if P.max_kind ~= nil and P.max_kind[key] ~= nil then
@@ -19421,7 +19445,8 @@ R.PROFILES = {
 			upg_first = 75, upg_every = 110, upg_max = 10,   -- people: 10 squad upgrades a match (7-15), big shoota / burna among the first 8 purchases
 			upg_key = { ["race_ork/troops/ork_gretchin"] = "GrotKrew" },   -- (step 10) a squad's upgrades behind a key of their own
 			-- (step 11, Malum fb 1233) the line squads whose first upgrade does not wait for the clock (30_economy.ai, EconUpgEach)
-			upg_each = { ["race_ork/troops/ork_shoota"] = true, ["race_ork/troops/ork_slugga"] = true },
+			upg_each = { ["race_ork/troops/ork_shoota"] = true, ["race_ork/troops/ork_slugga"] = true,
+				["race_ork/troops/ork_nob_squad"] = "NobzEach" },
 			upg = {
 				["race_ork/troops/ork_shoota"] = { "ork_big_shoota", "ork_nob_leader_shoota" },
 				["race_ork/troops/ork_slugga"] = { "ork_burna", "ork_nob_leader" },
@@ -20048,7 +20073,7 @@ E.upg[SCOUT] = { "sm_shotgun", "sm_scout_squad_sergeant", "sm_scout_infiltration
 -- 30_economy.ai 'upg_each', the rule the ork boyz have had since step 11 - and a scout squad that takes its first
 -- upgrade when another one carries the shotguns takes the other kit: sniper rifles, then the sergeant - 'upg_alt'.
 -- Brain_EconUpgEach=0 / Brain_EconUpgAlt=0: off.)
-E.upg_each = { [SCOUT] = true }
+E.upg_each = { [SCOUT] = true, ["race_marine/troops/sm_librarian"] = "LibEach" }
 E.upg_alt = { [SCOUT] = { "sm_sniper_rifle", "sm_scout_squad_sergeant", "sm_scout_infiltration" } }
 -- (step 15, 30_economy.ai UpgByEnemy: against an enemy that fights hand to hand every scout squad takes the shotguns (their
 -- blast throws a mob back), the tactical squad the flamer; against machines the missile launcher; against set-up teams
@@ -20062,11 +20087,6 @@ E.upg[ASM] = { "sm_assault_squad_sergeant", "melta_bombs" }
 E.upg["race_marine/troops/sm_sternguard_veteran"] = {}
 E.upg["race_marine/troops/sm_terminator"] = { "sm_cyclone_missile_launcher", "sm_assault_cannon" }
 E.upg["race_marine/troops/sm_terminator_assault"] = { "sm_lightning_claws" }
--- (step 20 G6 REVERTED: the librarian's upgrade list { sm_lib_force_staff, sm_lib_psychic_hood } already exists in the SM
--- econ.upg table, 60_roles.ai:417, since step 8 - E = P.econ aliases it, so re-assigning it here was a no-op. Orca fb 1895
--- item 12 'no upgrades on the librarian' is NOT closed by this step; the root cause is elsewhere - clock priority, the
--- librarian's mortality, or an older version. Left open for a later step.)
-
 -- ---- the globals of Elite 3.2.1 (ability/pvp/race_marine/globals; who has which - ebps/pvp/race_marine/heroes/*) ----------
 --   every hero   sm_spawn_drop_pod            tier 2: 450 requisition + 35 power + 150 red, at a place - sternguard veterans
 --                sm_spawn_terminators         tier 3: 650 + 100 + 350 red, recharge 420 s, at a place - terminators
@@ -21931,6 +21951,14 @@ function B.global_known(pat)
 	Brain.log("ABIL", "GLOBAL", pat, has and "is among" or "is NOT among", "the player's", n, "abilities (the engine's list)")
 	return has
 end
+-- Angels of Death lasts only 15 s. keep.tc records FIRST contact, even
+-- when the squads have since stopped fighting (Orca 1895, mark 7).
+local function under_fire(F)
+	for _, u in ipairs(F.ours) do
+		if u.hit and not u.retreating and not u.veh then return true end
+	end
+	return false
+end
 function B.global(W)
 	local prof = Brain.roles.profile()
 	local pat = prof and prof.global_fight or nil
@@ -21971,7 +21999,9 @@ function B.global(W)
 		local rich = (purse ~= nil and ((purse.req or 0) >= Brain.num("GlobalRichReq", 350) or (purse.red or 0) >= Brain.num("GlobalRichRed", 450)))
 		local min_ours, min_en = Brain.num("GlobalMinOurs", 3), 2
 		if rich and Brain.num("GlobalRichSmall", 1) >= 1 then min_ours, min_en = Brain.num("GlobalRichMinOurs", 2), 1 end
-		if rule >= 5 then
+		if pat == "sm_buff_aoe_invincibility" and Brain.num("ApoUnderFire", 1) >= 1 and not under_fire(F) then
+			if no_F == nil then no_F, no_why = F, "no fighting infantry under fire here" end
+		elseif rule >= 5 then
 			-- (step 10: 'Call da Boyz!' - B.call_fit above; any fight in contact, whatever its size)
 			if F.keep ~= nil and F.keep.tc ~= nil and (not recover or at_home) then
 				local cap = (purse ~= nil and (purse.red or 0) >= Brain.num("GlobalCapRed", 850) and Brain.num("GlobalCap", 1) >= 1)
