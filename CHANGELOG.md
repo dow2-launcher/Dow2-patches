@@ -4,6 +4,11 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.141 — 2026-12-18
+ShadowLab 1 (shadowlab, optional for Elite and vanilla)
+- Ctrl+F11 switches the renderer between its existing shadow level and off during play. Another press or leaving the world restores the original level and map size. No configuration file edits.
+- Logs the time, tick and level changes for PerfLog comparisons. Uses the game's shadowmap_toggle setter from the main loop, with build checks and a single instance guard.
+
 ## 0.2.140 — 2026-12-16
 New AI 42 (store newai, step 21)
 - New AI 42. Orks and Space Marines count queued Lootas and Devastators and remember lost generator farms after a brief recapture. Nobz and Librarians get priority for their first upgrade after 30 seconds. The Apothecary uses Angels of Death when infantry are under fire. The AI stops saving for call-ins that exceed the population limit.

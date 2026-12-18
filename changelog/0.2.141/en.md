@@ -1,0 +1,1 @@
+- Compare shadows in a match or replay. With shadows enabled, press Ctrl+F11 to turn them off and again to restore them. Turn on PerfLog to compare FPS.
