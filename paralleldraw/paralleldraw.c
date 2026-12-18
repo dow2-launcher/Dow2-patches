@@ -1,6 +1,6 @@
 // ParallelDraw.dll - DoW2 Retribution 3.19 (DOW2.exe 3.19.10320): the draw packets of the animated models in a render list are
 // built on several CPU cores; the packets are still handed to the renderer (Spooge) by the main thread, in the original order.
-// Add-on paralleldraw-4 (experiment, off by default, Elite and vanilla; store id paralleldraw_r2); stand prototype latelag_1114
+// Add-on paralleldraw-5 (experiment, off by default, Elite and vanilla; store id paralleldraw_r2); stand prototype latelag_1114
 // stage 2 (v7).
 //
 // How the game draws a scene: the render-list walk 0x0078B730 (stack args: lists, pass, deferred list; eax = view buffer) calls
@@ -59,6 +59,8 @@
 // The reader lock is now held until 0x6C2880 returns (the copy loop is pure arithmetic: no lock order change), for its second
 // call (0x6C1DE5) too. And a fatal exception inside a build no longer reaches the game's crash handler (pd_call / veh /
 // abandon_build): the model and the rest of the frame are drawn by the game's own code and the workers stay off for the session.
+// Version 5: attachment access is exclusively locked. Only shaders and materials have
+// readers to drain. Each worker owns its packet and lock counters; the logger sums them.
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
 #include <stdio.h>
@@ -145,7 +147,6 @@ typedef struct {
     int matmode;               // material-binding lock held: 1 shared, 2 exclusive
     LONG overflow;
     volatile LONG rd[4];       // reading under lock k (big-reader locks: readers touch only their own cache line)
-    LONG fast[2];
     // watchdog view of this thread (written by the thread itself, read by the main thread when a wait is long)
     void *volatile cur;        // model being built
     volatile LONGLONG t_cur;   // QPC at its start
@@ -162,7 +163,18 @@ typedef struct {
     Item_ *volatile cur_it;    // item being built
     int rec_s;                 // arena fill at its start
     DWORD exc_code, exc_off; void *exc_at, *exc_data; char exc_mod[48];
+    // One writer per Ctx. Keep telemetry away from reader flags, which other cores poll.
+    struct {
+        DWORD fast[2], waits[4], pushes, models, light;
+    } __attribute__((aligned(64))) stats;
 } __attribute__((aligned(64))) Ctx;
+
+// Single-writer counters. The logger only samples them and never resets them.
+// A relaxed load/store avoids a locked read-modify-write on every packet.
+static inline void count_event(DWORD *p) {
+    if (g_stats) __atomic_store_n(p, __atomic_load_n(p, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELAXED);
+}
+static inline DWORD sample_count(const DWORD *p) { return __atomic_load_n(p, __ATOMIC_RELAXED); }
 static Ctx g_ctx[MAXT];
 struct Item_ { void *obj, *a3; int thr, start, n, d; char rebuild, done, cold; };
 typedef struct Item_ Item;
@@ -186,18 +198,24 @@ static int g_depth;            // number of active batches (main thread only)
 #define LK_MAT 3
 // big-reader spin locks (the guarded pieces take microseconds): a reader sets its own flag and checks that no writer is in; a
 // writer (rare: a cache miss) takes the writer word and waits until no reader flag is set
-static volatile LONG g_wr[4][16];      // one cache line each
-static volatile LONG s_wait[4];
+static volatile LONG g_wr[4][16] __attribute__((aligned(64)));
 static int g_nworkers;
 // a long spin (~1 ms) yields the CPU: a preempted lock holder on the same core gets it back
 static inline void spin_pause(unsigned *n) { __builtin_ia32_pause(); if (!(++*n & 4095)) SwitchToThread(); }
 static void acq_x(Ctx *c, int k) {
     unsigned n = 0;
     if (InterlockedCompareExchange(&g_wr[k][0], c->id + 1, 0) != 0) {
-        InterlockedIncrement(&s_wait[k]); c->spin_k = k + 1;
+        count_event(&c->stats.waits[k]); c->spin_k = k + 1;
         do { while (g_wr[k][0]) spin_pause(&n); } while (InterlockedCompareExchange(&g_wr[k][0], c->id + 1, 0) != 0);
     }
-    for (int t = 0; t <= g_nworkers; t++) if (g_ctx[t].rd[k]) { c->spin_k = k + 1; while (g_ctx[t].rd[k]) spin_pause(&n); }
+    // LK_AT has no shared acquisition. The owner word above still serializes both
+    // attachment calls and remains held until lk_unx (or abandon_build).
+    if (k != LK_AT) {
+        for (int t = 0; t <= g_nworkers; t++) if (g_ctx[t].rd[k]) {
+            c->spin_k = k + 1;
+            while (g_ctx[t].rd[k]) spin_pause(&n);
+        }
+    }
     c->spin_k = 0;
 }
 static void rel_x(int k) { __atomic_store_n(&g_wr[k][0], 0, __ATOMIC_RELEASE); }
@@ -207,7 +225,7 @@ static void acq_s(Ctx *c, int k) {
         InterlockedExchange(&c->rd[k], 1);                 // full barrier: the flag is visible before the writer word is read
         if (!g_wr[k][0]) { c->spin_k = 0; return; }
         __atomic_store_n(&c->rd[k], 0, __ATOMIC_RELEASE);
-        InterlockedIncrement(&s_wait[k]); c->spin_k = k + 1;
+        count_event(&c->stats.waits[k]); c->spin_k = k + 1;
         while (g_wr[k][0]) spin_pause(&n);
     }
 }
@@ -224,8 +242,8 @@ static volatile int g_cur_d;
 static unsigned short g_fcw; static unsigned int g_mxcsr;
 
 // stats
-static volatile LONG s_walks, s_batches, s_items, s_cold, s_emits, s_pushes, s_rebuild, s_unconsumed, s_replayed, s_nest_rec,
-    s_overflow, s_byworker, s_par_batches, s_dev_calls_worker_norec, s_skipdepth, s_stalls, s_late, s_mx_other, s_mx_other_busy,
+static volatile LONG s_walks, s_batches, s_items, s_cold, s_emits, s_rebuild, s_unconsumed, s_replayed, s_nest_rec,
+    s_overflow, s_par_batches, s_dev_calls_worker_norec, s_skipdepth, s_stalls, s_late, s_mx_other, s_mx_other_busy,
     s_mx_foreign, s_mx_foreign_phase;
 static volatile LONGLONG s_wait_max_qpc;
 static volatile LONGLONG s_qpc_pre, s_qpc_wait, s_qpc_walk;   // walk: main-thread time in slot 7 calls inside a walk (build or replay)
@@ -300,7 +318,7 @@ void *__cdecl fast_gs(BYTE *dev, unsigned *key) {
         if (b != e && b[0] == k) r = (void *)b[1];
     }
     if (sh) rel_s(c, LK_SH);
-    if (r) c->fast[0]++;
+    if (r) count_event(&c->stats.fast[0]);
     return r;
 }
 // 0x6C5E20(p1, key) fast paths: the key equals the binding's own current key -> [p1+0x1C] (read-only, no lock); else the
@@ -324,7 +342,7 @@ void *__cdecl fast_5e20(BYTE *p1, unsigned *key) {
         }
         if (sh) rel_s(c, LK_SH);
     }
-    if (r) c->fast[1]++;
+    if (r) count_event(&c->stats.fast[1]);
     return r;
 }
 
@@ -345,7 +363,7 @@ static void __attribute__((fastcall)) hk_dev(void *self, void *edx, void *pkt) {
 // deferred-list push in 0x6CEA90 (from the asm thunk): 1 = recorded
 int __cdecl rec_push(void *list, void *pkt) {
     Ctx *c = ctx_get();
-    if (c && c->rec_on) { if (rec_emit(c, pkt, list)) InterlockedIncrement(&s_pushes); return 1; }
+    if (c && c->rec_on) { if (rec_emit(c, pkt, list)) count_event(&c->stats.pushes); return 1; }
     return 0;
 }
 
@@ -438,7 +456,7 @@ static void run_todo(Ctx *c) {
         }
         if (c->id) { unsigned short fcw = g_fcw; unsigned int mx = g_mxcsr; __asm__ volatile("fldcw %0" :: "m"(fcw)); __asm__ volatile("ldmxcsr %0" :: "m"(mx)); }
         build_item(c, g_todo[i], g_cur_a2, g_cur_e);
-        if (c->id) InterlockedIncrement(&s_byworker);
+        if (c->id) count_event(&c->stats.models);
         InterlockedIncrement(&g_done);
     }
 }
@@ -458,7 +476,6 @@ static DWORD WINAPI worker(LPVOID arg) {
 // for the parallel phase the main thread takes that lock once on behalf of all building threads (foreign threads still wait for
 // it as before) and the building threads' own Enter/Leave on it are no-ops (DOW2.exe's imports of RecursiveMutex::Enter/Leave).
 static void *volatile g_light_cs;
-static volatile LONG s_mx_skipped;
 // Plat::RecursiveMutex is a CRITICAL_SECTION (Platform.dll: Enter = EnterCriticalSection(this)). Whether a light-lock Enter was
 // skipped is pushed per thread and popped by its Leave, so a Leave never releases a lock its thread did not take.
 static void __attribute__((fastcall)) hk_mx_enter(void *cs) {
@@ -471,7 +488,7 @@ static void __attribute__((fastcall)) hk_mx_enter(void *cs) {
         int skip = g_handover && c->llsp < 16;
         if (c->llsp < 16) { c->lcs_stk[c->llsp] = cs; c->lskip[c->llsp] = (char)skip; }
         c->llsp++;
-        if (skip) { InterlockedIncrement(&s_mx_skipped); return; }
+        if (skip) { count_event(&c->stats.light); return; }
     } else if (cs && c->rec_on) {                                   // another game lock taken while building: remembered
         if (c->olsp < 16) c->ocs[c->olsp] = cs;                     // (left again if the build is abandoned)
         c->olsp++;
@@ -529,29 +546,72 @@ static int seen_before(void *obj, void *a2) {
 }
 
 static inline unsigned hobj(void *p) { return ((unsigned)(ULONG_PTR)p >> 3) * 2654435761u >> 18; }
-static Item *find_item(int d, void *obj) {
+// Return the existing slot or the first free one in the same probe. An
+// untracked model is built normally at its place in the walk.
+static inline int item_slot(int d, void *obj) {
     unsigned h = hobj(obj);
-    for (int i = 0; i < 32; i++) { unsigned j = (h + i) & (HB - 1); if (!g_hash[d][j]) return NULL; if (g_hobj[d][j] == obj) return &g_items[d][g_hash[d][j] - 1]; }
-    return NULL;
+    for (int i = 0; i < 32; i++) {
+        unsigned j = (h + i) & (HB - 1);
+        if (!g_hash[d][j] || g_hobj[d][j] == obj) return (int)j;
+    }
+    return -1;
+}
+
+static Item *find_item(int d, void *obj) {
+    int j = item_slot(d, obj);
+    if (j < 0 || !g_hash[d][j]) return NULL;
+    return &g_items[d][g_hash[d][j] - 1];
+}
+
+static int insert_item(int d, void *obj, int index) {
+    int j = item_slot(d, obj);
+    if (j < 0 || g_hash[d][j]) return 0;
+    g_hash[d][j] = index + 1;
+    g_hobj[d][j] = obj;
+    g_hused[d][g_nhused[d]++] = j;
+    return 1;
 }
 
 // duplicated packets in a batch -> rebuild those models at their own place in the walk
 #define HP 32768
-static void *s_pk[HP]; static int s_pki[HP]; static int s_pkgen[HP]; static int s_gen;
+// Main thread only, after all workers have joined the batch. Keep a bucket
+// within one cache line instead of touching three unrelated arrays per packet.
+typedef struct { void *pkt; WORD index, generation; } PacketSlot;
+_Static_assert(MAXI <= 65536 && sizeof(PacketSlot) == 8, "32-bit packet table");
+static PacketSlot s_packets[HP] __attribute__((aligned(64)));
+static WORD s_gen;
+
 static void mark_dups(int d, int ni) {
-    s_gen++;
+    if (++s_gen == 0) {
+        memset(s_packets, 0, sizeof s_packets);
+        s_gen = 1;
+    }
     for (int i = 0; i < ni; i++) {
         Item *it = &g_items[d][i]; Emit *a = g_ctx[it->thr].arena[d] + it->start;
         for (int k = 0; k < it->n; k++) {
             unsigned h = ((unsigned)(ULONG_PTR)a[k].pkt >> 2) * 2654435761u >> 17;
-            for (int p = 0; p < 64; p++) {
-                unsigned j = (h + p) & (HP - 1);
-                if (s_pkgen[j] != s_gen) { s_pkgen[j] = s_gen; s_pk[j] = a[k].pkt; s_pki[j] = i; break; }
-                if (s_pk[j] == a[k].pkt) {
-                    if (!it->rebuild) { it->rebuild = 1; InterlockedIncrement(&s_rebuild); }
-                    Item *o = &g_items[d][s_pki[j]]; if (!o->rebuild) { o->rebuild = 1; InterlockedIncrement(&s_rebuild); }
+            int p;
+            for (p = 0; p < 64; p++) {
+                PacketSlot *slot = &s_packets[(h + p) & (HP - 1)];
+                if (slot->generation != s_gen) {
+                    slot->pkt = a[k].pkt;
+                    slot->index = (WORD)i;
+                    slot->generation = s_gen;
                     break;
                 }
+                if (slot->pkt == a[k].pkt) {
+                    if (!it->rebuild) { it->rebuild = 1; InterlockedIncrement(&s_rebuild); }
+                    Item *o = &g_items[d][slot->index];
+                    if (!o->rebuild) { o->rebuild = 1; InterlockedIncrement(&s_rebuild); }
+                    break;
+                }
+            }
+            if (p == 64) {
+                // No room to remember this packet. A later reference could
+                // overwrite it. Rebuild the batch in the original walk.
+                for (int j = 0; j < ni; ++j) g_items[d][j].rebuild = 1;
+                s_overflow++;
+                return;
             }
         }
     }
@@ -574,7 +634,7 @@ void __cdecl pre_batch(void *e, void **lists, void *a2, void *a3) {
     if (mode != 1 && mode != 2) return;
     if (mode == 1 && g_par_off) return;                              // switched off after a stall or an exception: the game's own walk
     InterlockedExchange(&g_abort, 0);
-    LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0);
+    LARGE_INTEGER q0, q1; if (g_stats) QueryPerformanceCounter(&q0);
     // the walk's lists: list 0 (deferred list a3), 5 buckets at +0x30, 2 at +0x6C (deferred list 0)
     int ni = 0;
     for (int l = 0; l < 8; l++) {
@@ -584,19 +644,15 @@ void __cdecl pre_batch(void *e, void **lists, void *a2, void *a3) {
             void *obj = *p;
             if (!obj || *(DWORD *)obj != VT_AV) continue;
             if (!(*(DWORD *)((char *)obj + 0x214) & 2)) continue;          // slot 7 returns at once
-            if (find_item(d, obj)) continue;                                // twice in the lists: only the first is prebuilt
+            if (!insert_item(d, obj, ni)) continue;
             Item *it = &g_items[d][ni]; it->obj = obj; it->a3 = l == 0 ? a3 : NULL; it->rebuild = it->done = 0; it->n = 0; it->d = d; it->thr = 0; it->start = 0;
-            unsigned h = hobj(obj);
-            int ok = 0;
-            for (int i = 0; i < 32; i++) { unsigned j = (h + i) & (HB - 1); if (!g_hash[d][j]) { g_hash[d][j] = ni + 1; g_hobj[d][j] = obj; g_hused[d][g_nhused[d]++] = j; ok = 1; break; } }
-            if (!ok) continue;                                              // table crowded: this one is built by the walk
             it->cold = !seen_before(obj, a2);
             ni++;
         }
     }
     b->ni = ni;
     if (!ni) return;
-    InterlockedIncrement(&s_batches); InterlockedExchangeAdd(&s_items, ni);
+    if (g_stats) { s_batches++; s_items += ni; }
     for (int t = 0; t <= g_nworkers; t++) { g_ctx[t].n[d] = 0; g_ctx[t].depth = d; }
     Ctx *m = &g_ctx[0];
     // cold models (and everything in mode 2) on this thread first
@@ -657,9 +713,12 @@ void __cdecl pre_batch(void *e, void **lists, void *a2, void *a3) {
         s_overflow += ov;
         for (int i = 0; i < ni; i++) g_items[d][i].rebuild = 1;
     } else mark_dups(d, ni);
-    int em = 0; for (int i = 0; i < ni; i++) em += g_items[d][i].n;
-    s_emits += em;
-    QueryPerformanceCounter(&q1); s_qpc_pre += q1.QuadPart - q0.QuadPart;
+    if (g_stats) {
+        int em = 0;
+        for (int i = 0; i < ni; i++) em += g_items[d][i].n;
+        s_emits += em;
+        QueryPerformanceCounter(&q1); s_qpc_pre += q1.QuadPart - q0.QuadPart;
+    }
 }
 void __cdecl post_batch(void) {
     if (GetCurrentThreadId() != g_main_tid) return;
@@ -670,7 +729,7 @@ void __cdecl post_batch(void) {
     int d = g_depth;
     if (d >= MAXD) return;
     Batch *b = &g_b[d];
-    for (int i = 0; i < b->ni; i++) if (!g_items[d][i].done) s_unconsumed++;
+    if (g_stats) for (int i = 0; i < b->ni; i++) if (!g_items[d][i].done) s_unconsumed++;
     b->ni = 0;
 }
 
@@ -679,7 +738,7 @@ static void __attribute__((fastcall)) hk_s7(void *self, void *edx, void *a2, voi
     (void)edx;
     Ctx *c = ctx_get();
     if (g_depth > 0 && g_depth <= MAXD && GetCurrentThreadId() == g_main_tid && !(c && c->rec_on)) {
-        LARGE_INTEGER t0, t1; QueryPerformanceCounter(&t0);
+        LARGE_INTEGER t0, t1; if (g_stats) QueryPerformanceCounter(&t0);
         int d = g_depth - 1;
         Item *it = g_b[d].ni ? find_item(d, self) : NULL;
         if (it && !it->done) {
@@ -690,13 +749,15 @@ static void __attribute__((fastcall)) hk_s7(void *self, void *edx, void *a2, voi
                     if (a[k].list) vec_push(a[k].list, a[k].pkt);
                     else o_dev(g_dev_obj, a[k].pkt);
                 }
-                s_replayed++;
-                QueryPerformanceCounter(&t1); s_qpc_walk += t1.QuadPart - t0.QuadPart;
+                if (g_stats) {
+                    s_replayed++;
+                    QueryPerformanceCounter(&t1); s_qpc_walk += t1.QuadPart - t0.QuadPart;
+                }
                 return;
             }
         }
         o_s7(self, a2, a3, e);
-        QueryPerformanceCounter(&t1); s_qpc_walk += t1.QuadPart - t0.QuadPart;
+        if (g_stats) { QueryPerformanceCounter(&t1); s_qpc_walk += t1.QuadPart - t0.QuadPart; }
         return;
     }
     o_s7(self, a2, a3, e);
@@ -858,12 +919,22 @@ static DWORD WINAPI logger(LPVOID _) {
             if (m != g_mode) { InterlockedExchange(&g_mode, m); logmsg("mode %d", m); }
         }
         if (!g_stats || ++k % 20) continue;
-        LONG v[20] = {s_batches, s_items, s_cold, s_emits, s_pushes, s_rebuild, s_unconsumed, s_replayed, s_nest_rec, s_overflow,
-                      s_wait[0], s_byworker, s_par_batches, s_skipdepth, s_wait[1], s_wait[2], s_wait[3], 0, 0, 0};
+        LONG v[20] = {s_batches, s_items, s_cold, s_emits, 0, s_rebuild, s_unconsumed, s_replayed, s_nest_rec, s_overflow,
+                      0, 0, s_par_batches, s_skipdepth};
         LONG x[7] = {s_stalls, s_late, s_mx_other, s_mx_other_busy, s_mx_foreign, s_mx_foreign_phase, 0}; static LONG px[7];
         double wmax = s_wait_max_qpc * 1000.0 / g_qf.QuadPart; s_wait_max_qpc = 0;
-        for (int t = 0; t < MAXT; t++) { v[17] += g_ctx[t].fast[0]; v[18] += g_ctx[t].fast[1]; }
-        v[19] = s_mx_skipped;
+        for (int t = 0; t <= g_nworkers; t++) {
+            Ctx *c = &g_ctx[t];
+            v[4]  += sample_count(&c->stats.pushes);
+            v[10] += sample_count(&c->stats.waits[LK_SH]);
+            v[11] += sample_count(&c->stats.models);
+            v[14] += sample_count(&c->stats.waits[LK_LI]);
+            v[15] += sample_count(&c->stats.waits[LK_AT]);
+            v[16] += sample_count(&c->stats.waits[LK_MAT]);
+            v[17] += sample_count(&c->stats.fast[0]);
+            v[18] += sample_count(&c->stats.fast[1]);
+            v[19] += sample_count(&c->stats.light);
+        }
         LONGLONG q = s_qpc_pre, w = s_qpc_wait, wk = s_qpc_walk; LONG nw = s_walks;
         char cpu[200]; int o = 0; cpu[0] = 0;
         for (int i = 0; i < g_nworkers && o < 180; i++) {
@@ -976,7 +1047,7 @@ static void install(void) {
     if (!VirtualProtect(&vt[7], 4, PAGE_EXECUTE_READWRITE, &old)) { logmsg("VirtualProtect AV vtable failed"); return; }
     InterlockedExchange((LONG *)&vt[7], (LONG)hk_s7); VirtualProtect(&vt[7], 4, old, &old);
     AddVectoredExceptionHandler(1, veh);
-    logmsg("ParallelDraw 4: AnimatorVisual slot 7 (0x7525D0) prebuilt at the render-list walk (0x78B730) by the main "
+    logmsg("ParallelDraw 5: AnimatorVisual slot 7 (0x7525D0) prebuilt at the render-list walk (0x78B730) by the main "
            "thread + %d workers (%d CPUs), packets replayed in order; mode %ld, watchdog %d ms", g_nworkers, ncpu, (long)g_mode, g_wd_ms);
 }
 

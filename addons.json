@@ -1627,7 +1627,7 @@
     }
   },
   "paralleldraw": {
-    "version": "4",
+    "version": "5",
     "dll": "ParallelDraw.dll",
     "default": false,
     "games": [
