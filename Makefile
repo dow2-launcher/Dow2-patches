@@ -37,6 +37,7 @@ all: $(OUT)/CtrlAttack.dll
 all: $(OUT)/SpeechStreakFix.dll
 all: $(OUT)/ParallelPose.dll
 all: $(OUT)/ParallelDraw.dll
+all: $(OUT)/ShadowLab.dll
 all: $(OUT)/ArmyBadgeFix.dll
 all: $(OUT)/DocsFix.dll
 all: $(OUT)/LangSwitch.dll
@@ -229,6 +230,9 @@ $(OUT)/ArmyBadgeFix.dll: armybadgefix/armybadgefix.c | $(OUT)
 
 # 11.11.2026: the kill-streak speech read 4 bytes past its list for a unit's first kill (crash at 0x00B8FC24); 4 bytes patched
 $(OUT)/SpeechStreakFix.dll: speechstreakfix/speechstreakfix.c | $(OUT)
+	$(CC) $(CFLAGS) -shared -o $@ $< -static-libgcc
+
+$(OUT)/ShadowLab.dll: shadowlab/shadowlab.c | $(OUT)
 	$(CC) $(CFLAGS) -shared -o $@ $< -static-libgcc
 
 # 14.11.2026: the skeleton poses of the models in view built on several CPU cores (visual only); every patch site byte-checked

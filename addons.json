@@ -1651,6 +1651,31 @@
       "de": "Flüssigere große Gefechte im späten Spiel: Die Modelle werden auf mehreren CPU-Kernen für das Zeichnen vorbereitet. Funktioniert allein oder zusammen mit Parallel Pose. Experimentell; betrifft nur die Darstellung, nicht die Synchronisation. Kann das Spiel abstürzen lassen - falls ja, Haken entfernen."
     }
   },
+  "shadowlab": {
+    "version": "1",
+    "dll": "ShadowLab.dll",
+    "default": false,
+    "games": [
+      "elite",
+      "vanilla"
+    ],
+    "category": "experiment",
+    "order": 1132,
+    "name": {
+      "en": "Compare shadows",
+      "ru": "Сравнение теней",
+      "es": "Comparar sombras",
+      "fr": "Comparer les ombres",
+      "de": "Schatten vergleichen"
+    },
+    "description": {
+      "en": "In a match or replay, press Ctrl+F11 to turn shadows off and press again to restore them. Start with shadows enabled and use PerfLog to compare FPS.",
+      "ru": "В матче или реплее Ctrl+F11 отключает тени, повторное нажатие возвращает их. Сначала включите тени в игре, а для сравнения FPS включите PerfLog.",
+      "es": "En una partida o repetición, pulsa Ctrl+F11 para quitar las sombras y otra vez para restaurarlas. Empieza con las sombras activadas y usa PerfLog para comparar los FPS.",
+      "fr": "En partie ou en replay, appuyez sur Ctrl+F11 pour masquer les ombres, puis à nouveau pour les rétablir. Activez les ombres au départ et utilisez PerfLog pour comparer les FPS.",
+      "de": "Drücke im Spiel oder Replay Strg+F11, um Schatten auszuschalten, und erneut, um sie wiederherzustellen. Aktiviere vorher die Schatten und vergleiche die FPS mit PerfLog."
+    }
+  },
   "replayopen": {
     "version": "4",
     "dll": "ReplayOpen.dll",
