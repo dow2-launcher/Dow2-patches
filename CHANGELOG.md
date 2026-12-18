@@ -4,6 +4,12 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.142 — 2026-12-18
+Parallel Draw 5 (paralleldraw, optional experiment for Elite and vanilla)
+- Shorter attachment critical section. Both attachment paths keep their exclusive lock. Only locks with shared readers need to scan reader flags. The material lock remains held through the copy loop.
+- Move hot statistics to per-thread storage and avoid timing every slot 7 call when statistics are disabled. Watchdog timing remains active.
+- Keep the packet key, first model index and generation together in an eight-byte bucket. Rebuild the full batch in original order if the probe limit is reached. Added standalone contention, duplicate and overflow tests.
+
 ## 0.2.141 — 2026-12-18
 ShadowLab 1 (shadowlab, optional for Elite and vanilla)
 - Ctrl+F11 switches the renderer between its existing shadow level and off during play. Another press or leaving the world restores the original level and map size. No configuration file edits.

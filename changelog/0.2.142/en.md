@@ -1,0 +1,1 @@
+- The experimental Parallel Draw 5 reduces contention between threads preparing models for rendering. It skips extra timing calls when statistics are off. The add-on stays off by default.
