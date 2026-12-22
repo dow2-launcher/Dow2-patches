@@ -8544,8 +8544,20 @@ Brain.now = 0
 Brain.st = { orders = 0, skipped = 0, said = 0 }
 
 -- ---- ini: [Lua] Brain_<Key> = number ---------------------------------------------------------------------------------
+-- Step 23: THE KEYS ARE READ ONCE. eliteai_cfg is GetPrivateProfileString: every call OPENED EliteAI.ini and read it through, and
+-- Brain.num asks for a key thousands of times a second (strace of a 1v1 on the bench: 2100 openings of the file a second).
+-- Six brains ran a 3v3 at 9 ticks a second where the game needs 10, with stalls to 1.9 s - Orca fb 1704 / 1869 'microfreezes',
+-- fb 1919 'the game 65 % slower'. The value of a Brain_ key is kept for the match; other keys ('MP') are asked as before.
+-- A script that changes the keys while it runs (test/brain_stub.lua) sets the global EliteAI_CFG_LIVE.
+local CFG_NIL = {}
+local cfg_seen, num_seen = {}, {}
+local live = (EliteAI_CFG_LIVE ~= nil)
 function Brain.cfg(key, default)
-	local v = _cfg and _cfg(key)
+	local v = cfg_seen[key]
+	if v == nil then
+		v = _cfg and _cfg(key)
+		if not live and string.sub(key, 1, 6) == "Brain_" then cfg_seen[key] = (v == nil) and CFG_NIL or v end
+	elseif v == CFG_NIL then v = nil end
 	if v == nil then return default end
 	return v
 end
@@ -8571,7 +8583,13 @@ Brain.S17 = { DevFocusSup = 0, StepOutGun = 0, SetupWait = 0, VpCurve = 0, CapFi
 -- (newai-39); a key set in the ini still wins. Not set: nothing changes.
 Brain.S19 = { CapHere = 0, HomeGroup = 0, SiegeQuick = 0, CapRunField = 0 }
 Brain.S18 = { Rush = 0, WalkerBold = 0, VehAvBack = 0, DocTrukkVp = 0, DocWeirdAfter = 0, SmScoutFirst = 0, SmScoutSneak = 0, HiddenFire = 0, RepairPrio = 0, JumpSave = 0, GenRaid = 0, DocBoT1 = 0, JumpNoWalk = 0, DocVehReact = 0, DocSluggaMax = 0 }
-function Brain.num(key, default)
+local function num_of(key)
+	-- (step 23, the bench only: with [Lua] Brain_RaceKeys=1 the key Brain_<race>_<Key> counts for that race alone - new orks
+	-- against marines as they were, in one game)
+	if s_current_race ~= nil and Brain.cfg("Brain_RaceKeys", nil) ~= nil then
+		local rv = tonumber(Brain.cfg("Brain_" .. s_current_race .. "_" .. key, nil))
+		if rv ~= nil then return rv end
+	end
 	local v = tonumber(Brain.cfg("Brain_" .. key, nil))
 	if v == nil and Brain.S19[key] ~= nil and s_current_race ~= nil and Brain.cfg("Brain_Step18Race", nil) == s_current_race then return Brain.S19[key] end
 	if v == nil and Brain.S18[key] ~= nil and s_current_race ~= nil and Brain.cfg("Brain_Step17Race", nil) == s_current_race then return Brain.S18[key] end
@@ -8581,8 +8599,25 @@ function Brain.num(key, default)
 	if v == nil then
 		local rn = Brain.RACE_NUM and s_current_race ~= nil and Brain.RACE_NUM[s_current_race] or nil
 		if rn ~= nil and rn[key] ~= nil then return rn[key] end
-		return default
 	end
+	return v
+end
+-- (the number a key gives to this race, looked up once a match: the ini, the race's table; nil = the default of the call)
+function Brain.num(key, default)
+	if live or (Brain.now or 0) <= 0 then                             -- (not while the files load: the race's table is filled by a later one)
+		local v = num_of(key)
+		if v == nil then return default end
+		return v
+	end
+	local race = s_current_race or "-"
+	local t = num_seen[race]
+	if t == nil then t = {}; num_seen[race] = t end
+	local v = t[key]
+	if v == nil then
+		v = num_of(key)
+		t[key] = (v == nil) and CFG_NIL or v
+	elseif v == CFG_NIL then v = nil end
+	if v == nil then return default end
 	return v
 end
 
@@ -10407,6 +10442,8 @@ end
 -- StageFracPush (0.8) of its squads, and the Waaagh goes into the push's fight (70_abilities.ai). It ends when fewer
 -- than PushStopArmy (3) fit squads are left - then not again for PushRestSecs (60 s). Brain_Push=0: off.
 -- Log: 'BR PLAN <t> PUSH START|END why ...'.
+-- (step 23) the whole army goes together: the push, or the joint push of a team game (80_team.ai T.joint): no posts, no guards, one side job
+function L.whole() return L.push ~= nil or (Brain.team ~= nil and Brain.team.jp ~= nil and Brain.W ~= nil and (Brain.W.now or 0) - Brain.team.jp.t0 <= 240 and Brain.num("JointWhole", 1) >= 1) end
 function L.push_update(W)
 	local now = W.now
 	if Brain.num("Push", 1) < 1 then L.push = nil; return end
@@ -10677,7 +10714,10 @@ function L.update(W)
 			end
 		end
 	end
-	if bf ~= nil then
+	local joint = (L.assault == nil and Brain.team ~= nil and Brain.team.joint ~= nil) and Brain.team.joint(W, c) or nil   -- (step 23: 3v3, the centre and a neighbour go for a farm together - 80_team.ai)
+	if joint ~= nil and bf == nil then
+		pick = joint
+	elseif bf ~= nil then
 		pick = { kind = "fight", key = bf.key, x = bf.x, y = c.y or 0, z = bf.z, why = "our fight " .. bf.verdict, score = bf.ratio }
 	elseif L.assault ~= nil and L.assault.phase == "gather" then
 		pick = { kind = "base", key = "rally", x = L.assault.rx, y = L.assault.y, z = L.assault.rz, why = "the assault gathers: everybody to the rally place before the enemy's base", score = 0 }
@@ -10728,7 +10768,7 @@ function L.update(W)
 	end
 	if pick == nil then return end
 	-- keep the current objective while it is still valid and young (no hopping between two points of the same worth)
-	if cur ~= nil and cur.key ~= pick.key and pick.kind ~= "fight" and cur.kind == "take" and now - cur.t < Brain.num("ObjHoldSecs", 20) then
+	if cur ~= nil and cur.key ~= pick.key and not pick.joint and pick.kind ~= "fight" and cur.kind == "take" and now - cur.t < Brain.num("ObjHoldSecs", 20) then
 		for _, p in ipairs(W.pts) do
 			-- (step 17: not a point the siege task has just taken out of the fist's hands - 50_army.ai A.siege)
 			local sgq = Brain.army ~= nil and Brain.army.sg or nil
@@ -11460,6 +11500,9 @@ function E.update(W)
 	-- 'cycle' (60 s): the rest of the income is the squad's or the tier's. Never with a fight at home.
 	-- Log: 'KEEP reinf - why the cap ...'. Brain_EconReinfCap=0: off.
 	local capped = false
+	-- (step 23: the bank holds the price of any squad and more, only the power is missing - 40_composition.ai; the refills
+	-- cost no power, nothing is saved by holding them back)
+	E.rich = (Brain.num("EconRich", 1) >= 1 and S.req >= Brain.num("EconRichReq", 500) and S.pow < Brain.num("EconRichPow", 60))
 	-- (step 14: a squad of the growing army waits for the money - E.grow_wait, rule 11b of the last tick: the cap for every race)
 	local grow_cap = (E.grow_wait ~= nil and now - E.grow_wait <= 3 and Brain.num("EconGrow", 1) >= 1)
 	if (P.reinf_cap ~= nil or grow_cap or Brain.num("EconReinfStarve", 1) >= 1) and Brain.num("EconReinfCap", 1) >= 1 and not S.home_fight and not opening_now then
@@ -11491,7 +11534,7 @@ function E.update(W)
 		local cyc_i = math.floor(now / cyc)
 		if E.rf == nil or E.rf.c ~= cyc_i then E.rf = { c = cyc_i, spent = 0 } end
 		local over = (what ~= nil and Brain.num("EconReinfCapReq", 1) >= 1 and E.rf.spent >= share * cyc * math.max(S.ireq or 0, 1))
-		if what ~= nil and ((now - math.floor(now / cyc) * cyc) >= share * cyc or over) then
+		if what ~= nil and not E.rich and ((now - math.floor(now / cyc) * cyc) >= share * cyc or over) then
 			if over then what = what .. " (the refills of this minute took " .. Brain.f0(E.rf.spent) .. " requisition - their share)" end
 			capped = true
 			E.n_reinf_cap = (E.n_reinf_cap or 0) + 1
@@ -12279,21 +12322,36 @@ function E.update(W)
 	-- tier 1 squads are not refilled into it); the room the doctrine keeps for the tier 3 tank does not stand in its way.
 	-- Log: 'MATCH squads - why the squad of tier N ...', 'SWAP unit <squad> why the squad of tier N ...'.
 	-- Brain_EconTierUnit=0: off (the clock alone, as step 12).
+	-- Step 23: THE SECOND SQUAD OF TIER 2. The rule above asks for ONE and falls silent; from then on the refills of the tier 1
+	-- infantry took 42-54 % of the orks' requisition (people: 15-17 %), 1-2 squads of tier 2-3 were ordered in a whole game
+	-- and the population stood at 75-90 (people: 54-60) - the same shootas and tacticals to the end. At tier 2 a second
+	-- squad of it is wanted EconHighEvery (150 s) after the first asking, with the same room and the same purse. A squad
+	-- of it that died is asked for again. Not for EconHighRest (240 s) after an asking that came to nothing.
+	-- Brain_EconHigh=0: the one squad, as newai-42.
+	local n_high, high_more = 0, false
+	for _, u in ipairs(W.own) do if u.d ~= nil and (u.d.t or 1) >= S.tier and u.d.arm ~= "cmd" and (u.d.pop or 0) > 0 then n_high = n_high + 1 end end
+	for _, q in ipairs(E.pending) do local d = Brain.UNITS[q.key]; if d ~= nil and (d.t or 1) >= S.tier then n_high = n_high + 1 end end
+	if S.tier == 2 and Brain.num("EconHigh", 0) >= 1 then
+		if E.high_t0 == nil then E.high_t0 = now end
+		local want_high = math.min(1 + math.floor((now - E.high_t0) / Brain.num("EconHighEvery", 150)), Brain.num("EconHighMax", 2))
+		high_more = (n_high < want_high and (S.squads or 0) >= 3 and now - (E.high_no or -1000) >= Brain.num("EconHighRest", 240)
+			and not S.researching and now - (E.t_unit or -1000) >= Brain.num("EconUnitGapSecs", 20))
+	end
 	local tier_first = false
-	if Brain.num("EconTierUnit", 1) >= 1 and S.tier >= 2 and not opening and not rec and not S.crisis and (E.tier_unit or 1) < S.tier and not (S.tier >= 3 and core_on and P.late_core ~= nil)
+	if Brain.num("EconTierUnit", 1) >= 1 and S.tier >= 2 and not opening and not rec and not S.crisis and ((E.tier_unit or 1) < S.tier or high_more) and not (S.tier >= 3 and core_on and P.late_core ~= nil)
 		and core == nil and not tool_first and not upk_hi then
-		local stands = false
-		for _, u in ipairs(W.own) do if u.d ~= nil and (u.d.t or 1) >= S.tier and u.d.arm ~= "cmd" and (u.d.pop or 0) > 0 then stands = true end end
-		for _, q in ipairs(E.pending) do local d = Brain.UNITS[q.key]; if d ~= nil and (d.t or 1) >= S.tier then stands = true end end
+		local stands = (n_high >= 1 and not high_more)
 		local need = (not stands) and E.tier_need(W, S, S.tier) or nil
 		-- (not for ever: EconTierUnitMaxSecs (300 s) of asking at one tier without a squad of it - its room or its price never
 		-- came, or nothing of the tier can be ordered - and the clock's own choice is back)
 		if not stands and need ~= nil then
-			if E.tier_ask == nil or E.tier_ask.tier ~= S.tier then E.tier_ask = { tier = S.tier, t0 = now } end
+			if E.tier_ask == nil or E.tier_ask.tier ~= S.tier or (E.tier_ask.n or 0) ~= n_high then E.tier_ask = { tier = S.tier, t0 = now, n = n_high } end
 			if now - E.tier_ask.t0 > Brain.num("EconTierUnitMaxSecs", 300) then
 				E.tier_unit = S.tier
+				E.high_no = now
 				need = nil
 				Brain.log("ECON", "MATCH", "squads", "-", "why", "the squad of tier " .. S.tier .. " was asked for " .. Brain.f0(now - E.tier_ask.t0) .. " s and did not come: the clock's own choice again")
+				E.tier_ask = nil
 			end
 		end
 		if stands then E.tier_unit = S.tier
@@ -12505,6 +12563,30 @@ function E.update(W)
 		end
 	end
 
+	-- Step 23: A LEADER THAT FELL IS BOUGHT AGAIN. A squad's leader (the nob, the sergeant) dies like any model and the engine then
+	-- offers the upgrade once more; the brain had it in its books as bought and never took it (dbg1, three games: 10 of 12
+	-- looks at stormboyz with two upgrades booked found the nob on offer again, assault marines 5 of 8, scouts 10 of 33). An
+	-- upgrade booked UpgAgainSecs (45 s) ago or earlier that the engine offers this squad again is struck off the books: the
+	-- squad's count and the clock's. One look in UpgAgainEvery (5 s). Brain_UpgAgain=0: off.
+	if Brain.num("UpgAgain", 1) >= 1 and now - (E.t_again or -1000) >= Brain.num("UpgAgainEvery", 5) then
+		E.t_again = now
+		for _, u in ipairs(W.own) do
+			local had = E.upg[u.id]
+			if had ~= nil and had.at ~= nil and (had.n or 0) > 0 and not u.retreating then
+				local aisq = aisquad_by_id(u.id)
+				if aisq ~= nil and Task_CountAISquadProduction(aisq) == 0 then
+					for _, c in ipairs(upgrades_of(aisq, true)) do
+						if had[c.key] and had.at[c.key] ~= nil and now - had.at[c.key] >= Brain.num("UpgAgainSecs", 45) then
+							had[c.key], had.at[c.key] = nil, nil
+							had.n = had.n - 1
+							E.n.upg = math.max(E.n.upg - 1, 0)
+							Brain.log("ECON", "UPG_LOST", u.id, Brain.short(u.key), Brain.short(c.key), "why", "the engine offers it to the squad again: its leader fell - it may be bought once more")
+						end
+					end
+				end
+			end
+		end
+	end
 	-- 10. an upgrade of a squad by the clock: the squad with the fewest upgrades first, the profile's order for its kind
 	local upg_want = 0
 	if now >= P.upg_first then upg_want = math.min(1 + math.floor((now - P.upg_first) / P.upg_every), plan_num("upg_max", 10)) end
@@ -12514,6 +12596,14 @@ function E.update(W)
 	-- others a third one, one upgrade every EconLateUpgSecs (30 s) while the bank is above EconLateUpgReq (300))
 	local late_upg = (S.tier >= 3 and Brain.num("EconLateUpg", 1) >= 1 and S.req - S.keep_req >= Brain.num("EconLateUpgReq", 300))
 	if late_upg and now - (E.t_upg or -1000) >= Brain.num("EconLateUpgSecs", 30) then upg_want = math.max(upg_want, E.n.upg + 1) end
+	-- Step 23: THE IDLE POWER GOES INTO THE SQUADS. 25 games of new starts (c_ref): the orks' last upgrade came at the 11th-14th
+	-- minute, 17 of 25 at the clock's cap (9-11) - with 320-490 power lying from then on and the squads that replaced the dead
+	-- ones bare; they led on victory points to the 6th minute and lost them from the 8th. The marines went past the cap by the
+	-- idle bank (requisition), which the orks never have. At tier 2 and above with EconPowUpgPow (150) power in the bank
+	-- and three squads standing one more upgrade is wanted every EconPowUpgSecs (40 s), a third one on a squad too.
+	-- People: 8.2 squad upgrades in ten minutes for orks against marines, the brain 5.1. Brain_EconPowUpg=0: off.
+	local pow_upg = (S.tier >= 2 and Brain.num("EconPowUpg", 0) >= 1 and S.pow >= Brain.num("EconPowUpgPow", 150) and (S.squads or 0) >= 3)
+	if pow_upg and now - (E.t_upg or -1000) >= Brain.num("EconPowUpgSecs", 40) then upg_want = math.max(upg_want, E.n.upg + 1) end
 	-- (step 10: the upgrade that makes a worker squad a capturer - the gretchin's Repair Krew, the profile's 'cap_upg' -
 	-- is bought as soon as the squad stands, before the clock's next upgrade. Brain_GrotKrew=0: never.)
 	-- (step 11, Malum fb 1233 'why did the ork buy the repair gretchin when there was nothing to repair - it could have saved
@@ -12609,7 +12699,7 @@ function E.update(W)
 				if prefs ~= nil and not u.retreating then
 					local had = E.upg[u.id] or { n = 0 }
 					local per = Brain.num("EconUpgPerSquad", 2)
-					if late_upg then per = math.max(per, Brain.num("EconLateUpgPerSquad", 3)) end
+					if late_upg or pow_upg then per = math.max(per, Brain.num("EconLateUpgPerSquad", 3)) end
 					if had.n < per and (best == nil or had.n < (E.upg[best.id] or { n = 0 }).n) then
 						local aisq = aisquad_by_id(u.id)
 						if aisq ~= nil and Task_CountAISquadProduction(aisq) == 0 then
@@ -12658,6 +12748,7 @@ function E.update(W)
 				Request_AISquadProduction(best_aisq, TGROUP_AddOns, TPRIORITY_AddOns, PITEM_SquadUpgrade, best_c.pbg)
 				local had = E.upg[best.id] or { n = 0 }
 				had.n = had.n + 1; had[best_c.key] = true
+				had.at = had.at or {}; had.at[best_c.key] = now
 				if best_alt then had.alt = true end
 				E.t_upg = now
 				E.upg[best.id] = had
@@ -13023,7 +13114,13 @@ function C.pick(W, S, E, again)
 				((S.popmax or 0) - (S.pop or 0)) .. " are free of " .. (S.popmax or 0) .. ")" }, "room")
 		end
 	end
+	-- Step 23: A RICH BANK WITHOUT POWER (bench s21_v2, 140c4e: the marines held 600-1540 requisition from 2:00 to 7:00 with
+	-- four squads - every kind left cost power, the one tactical squad and the two scouts were at their ceilings, and the
+	-- refills were capped 'to save'). While the bank is E.rich a squad that costs no power may stand once above its
+	-- ceiling, and a squad whose power is not in the bank is not waited for. Brain_EconRich=0: off.
+	local rich = E.rich == true and not S.opening
 	local best, n, parts = nil, 0, {}
+	local nob_pick
 	local cnt = AIProduction_GetBuildableSquadCount(s_selfplayer)
 	for i = 0, cnt - 1 do
 		local pbg = AIProduction_GetBuildableSquadAt(s_selfplayer, i)
@@ -13136,7 +13233,7 @@ function C.pick(W, S, E, again)
 			if P.max_kind ~= nil and P.max_kind[key] ~= nil then
 				local stand = (S.kinds[key] or 0)
 				for _, q in ipairs(E.pending) do if q.key == key then stand = stand + 1 end end
-				if stand >= P.max_kind[key] then v = 0 end
+				if stand >= P.max_kind[key] + ((rich and p0 <= 0) and 1 or 0) then v = 0 end
 			end
 			-- (step 18, Malum fb 1687 item 4 'no more than two slugga squads': the profile's 'max_kind_key' - a cap of a kind behind a key
 			-- of its own, [Lua] Brain_<name> = the number, 0 = no cap)
@@ -13158,7 +13255,7 @@ function C.pick(W, S, E, again)
 				if kc ~= nil then
 					local stand = (S.kinds[key] or 0)
 					for _, q in ipairs(E.pending) do if q.key == key then stand = stand + 1 end end
-					if stand >= ((S.tier <= 1) and kc[1] or kc[2]) then v = 0 end
+					if stand >= ((S.tier <= 1) and kc[1] or kc[2]) + ((rich and p0 <= 0) and 1 or 0) then v = 0 end
 				end
 			end
 			-- (step 17, the profile's 'lib_pop': the population is full of tier 1 - the librarian)
@@ -13192,6 +13289,7 @@ function C.pick(W, S, E, again)
 			end
 			if p > 0 and (p > S.pow - S.keep_pow + S.ipow * pow_secs or pow_guard) then v = 0 end
 			if r > S.req - S.keep_req + S.ireq * req_secs then v = 0 end
+			if rich and p > S.pow - S.keep_pow then v = 0 end                    -- (step 23)
 			-- (population: the engine's own answer went with 'can produce now' - a squad that does not fit is no candidate)
 			if (d.pop or 0) > (S.popmax or 0) - (S.pop or 0) then v = 0 end
 			-- (step 7: the room kept for the tier 3 core - 30_economy.ai 8a; a squad of the core itself and the clock's own squads are not held by it)
@@ -13210,10 +13308,25 @@ function C.pick(W, S, E, again)
 			if open_key ~= nil then
 				if key == open_key then v, why = 1000, "the people's opening" else v = 0 end
 			end
+			-- Stagger the first lootas in 3v3. No shared queue or new engine
+			-- calls here. After the opening every player can fill their own line.
+			local team = Brain.team
+			if key == "race_ork/troops/ork_lootas" and team ~= nil and (team.allies or 0) >= 2
+				and W.now < 210 and S.tier == 1 and not S.opening and not S.crisis and Brain.num("OrkTeamLootas", 0) >= 1 then
+				local rank = team.ork_before or 0
+				if (team.ork_lootas or 0) > 0 or (rank > 0 and W.now < 120 + 30 * rank) then v = 0 end
+			end
 			if v > 0 then
 				table.insert(parts, Brain.short(key) .. ":" .. Brain.f1(v))
 				if best == nil or v > best.score then
 					best = { key = key, pbg = pbg, req = r, pow = p, veh = veh, score = v, why = why, tier = d.t }
+				end
+				if key == "race_ork/troops/ork_nob_squad" and S.tier >= 3 and not S.crisis and not S.opening
+					and (S.kinds[key] or 0) == 0 and r <= S.req - S.keep_req and p <= S.pow - S.keep_pow
+					and Brain.num("OrkNobBeforeSlugga", 0) >= 1 then
+					local queued = false
+					for _, q in ipairs(E.pending) do if q.key == key then queued = true end end
+					if not queued then nob_pick = { key = key, pbg = pbg, req = r, pow = p, veh = veh, score = v, why = "first nobz before another slugga mob at tier 3", tier = d.t } end
 				end
 				if fresh_only and d.t == S.tier and (best_new == nil or v > best_new.score) then
 					best_new = { key = key, pbg = pbg, req = r, pow = p, veh = veh, score = v, why = why .. " - only a squad of the new tier is asked for now", tier = d.t }
@@ -13222,6 +13335,7 @@ function C.pick(W, S, E, again)
 		end
 	end
 	if best_new ~= nil then best = best_new end
+	if nob_pick ~= nil and best ~= nil and best.key == "race_ork/troops/ork_slugga" and (S.kinds[best.key] or 0) > 0 then best = nob_pick end
 	-- (step 12: every kind the engine offers has been lost once - the book of losses starts anew and the choice is made again)
 	if doc and not again and (best == nil or Dc.is_lost(best.key)) and Dc.lost_reset(cand_keys) then return C.pick(W, S, E, true) end
 	-- Step 14 (Malum's and Orca's matches on newai-33: tier 2 reached, then 'KEEP unit - why nothing the engine can produce
@@ -14354,11 +14468,15 @@ local function judge(F, W)
 	for _, g in ipairs(W.ghosts) do if d2(g.x, g.z, F.x, F.z) <= Brain.num("ClumpR", 35) + 15 then table.insert(gh, g) end end
 	if table.getn(gh) > 0 then s_en = s_en + Brain.num("GhostK", 0.5) * Brain.perception.strength(gh, Brain.perception.mix_of(F.ours)) end
 	F.ghosts = table.getn(gh)
-	local r, ra = F.s_ours / math.max(s_en, 1), F.s_all / math.max(s_en, 1)
+	-- Step 23: THE PAPER AGAINST THE TRADE. 25 games of c_ref (tools/trade23.py): in fights the brain called even (ratio 0.9-1.3)
+	-- the orks took 0.79 of the enemy's health for one of their own, the marines 1.79; at 0.6-0.9 0.60 and 1.23. The estimate
+	-- (health x damage) knows nothing of how a race's squads really trade. RatioK, a number of the race, corrects it. 1: as before.
+	local rk = Brain.num("RatioK", 1)
+	local r, ra = rk * F.s_ours / math.max(s_en, 1), rk * F.s_all / math.max(s_en, 1)
 	-- smoothed over the ticks of this fight: who stands within EngageR changes every second, the verdict must not (bench, 13.11)
 	local k = Brain.num("RatioNewK", 0.6)
 	if F.rs ~= nil then r, ra = k * r + (1 - k) * F.rs, k * ra + (1 - k) * F.ras end
-	local rac = (F.s_allc or F.s_all) / math.max(s_en, 1)
+	local rac = rk * (F.s_allc or F.s_all) / math.max(s_en, 1)
 	if F.rcs ~= nil then rac = k * rac + (1 - k) * F.rcs end
 	F.rs, F.ras, F.rcs = r, ra, rac
 	F.ratio, F.ratio_all, F.ratio_cap = r, ra, rac
@@ -15322,6 +15440,16 @@ local function fight(F, W, taken)
 				A.stats.hero_hot = (A.stats.hero_hot or 0) + 1
 				retreat(u, { "a hero in the fire does not walk out:", hot, F.key, why, "ratio", f2(F.ratio), "hp", f2(u.hp) })
 			end
+			-- Step 23: A HURT SQUAD UNDER FIRE DOES NOT WALK OUT, it presses X. The windows of ten seconds that began with STEP
+			-- cost the orks 293 health for 111 (c_ref, 219 windows; the worst of all verdicts): 25 m on foot in range, while a
+			-- retreat runs and takes less damage. Below StepRetEff (0.7) health, shot at, the fight StepRetAge (6 s) old. One squad
+			-- in LeaveRetGap s, as in LEAVE. Brain_StepRet=0: off.
+			if not taken[u.id] and Brain.num("StepRet", 0) >= 1 and u.hit and u.can_ret and (u.eff or 1) < Brain.num("StepRetEff", 0.7) and F.age >= Brain.num("StepRetAge", 6)
+				and now - (F.keep.ret_t or -100) >= Brain.num("LeaveRetGap", 5) then
+				taken[u.id] = true
+				F.keep.ret_t = now
+				retreat(u, { "hurt and shot at in a fight we step back from: it runs, not walks", F.key, why, "ratio", f2(F.ratio), "eff", f2(u.eff) })
+			end
 			if not taken[u.id] then
 				taken[u.id] = true
 				local st = A.st[u.id]
@@ -15848,7 +15976,7 @@ function A.vp_guard(W, taken)
 	-- VpGuardArmy2 (6) fit squads and two points to hold
 	local ahead = (ours > theirs and vp.behind ~= true)
 	local want_n = 0
-	if ours >= 1 and Brain.plan.push == nil then
+	if ours >= 1 and not Brain.plan.whole() then
 		if not ahead or Brain.num("VpGuardAhead", 1) >= 1 then want_n = 1 end
 		if want_n == 1 and ours >= 2 and fit >= Brain.num("VpGuardArmy2", 6) then want_n = 2 end
 	end
@@ -15986,7 +16114,7 @@ local function fist(W, taken)
 	-- Log: 'BR ARMY <t> squad <id> <unit> POST at <point> why covers the direction ... dist D'.
 	local posted = 0
 	-- (step 7: not during a push - the set-up team walks with the fist then)
-	if Brain.num("SetupPost", 1) >= 1 and now >= Brain.num("SetupPostSecs", 150) and table.getn(W.army) >= Brain.num("SetupPostArmy", 4) and Brain.plan.push == nil then
+	if Brain.num("SetupPost", 1) >= 1 and now >= Brain.num("SetupPostSecs", 150) and table.getn(W.army) >= Brain.num("SetupPostArmy", 4) and not Brain.plan.whole() then
 		local posts
 		for _, u in ipairs(W.army) do
 			local mu = Brain.capture.muster
@@ -16444,6 +16572,13 @@ local function fist(W, taken)
 		if th_s == nil or s_en > th_s then
 			th, th_s = { x = x, z = z, n = table.getn(en), ghost = (k < 1), en = en, F = F, nochase = nochase }, s_en
 			th_ratio = P.strength(inside, P.mix_of(en)) / math.max(s_en, 1)
+			-- (step 23, the joint push: bench jA_t 'fist STAND ... ratio 0.68 why the enemy seen ahead is stronger' with the ally's squads
+			-- beside it: an ally's squad near the fist or the enemy counts as one of ours of middle strength)
+			if Brain.team ~= nil and Brain.team.jp ~= nil then
+				local a = 0
+				for _, w in ipairs(Brain.team.list or {}) do if d2(w.x, w.z, cx, cz) <= Brain.num("JointNearR", 45) or d2(w.x, w.z, x, z) <= Brain.num("JointNearR", 45) then a = a + 1 end end
+				th_ratio = th_ratio * (n_in + a) / math.max(n_in, 1)
+			end
 			-- (step 7: the enemy of a fight of ours is weighed against the fist AND our squads that fight it - a squad back
 			-- from the base stood where it was, 'the enemy ahead is stronger', while its fist was holding that enemy)
 			-- (bench s7_a, 48 games: with it on by default the fist stood half as often and attacked twice as often - more
@@ -17291,6 +17426,8 @@ function A.update(W)
 	tag("assault")
 	if A.raid ~= nil then A.raid(W, taken, true) end                   -- (step 18: the raid that is on keeps its squad - 52_rush.ai)
 	tag("raid")
+	if A.party ~= nil then A.party(W, taken, true) end                    -- (step 23: two squads for a farm one could not take back - 52_rush.ai)
+	tag("party")
 	if A.rush ~= nil then A.rush(W, taken) end                         -- (step 18: a set-up team is taken by everybody at once - 52_rush.ai)
 	tag("rush")
 	A.siege(W, taken)                                                   -- (step 17: the task 'a point covered by a turret / by set-up teams')
@@ -17357,6 +17494,9 @@ function A.update(W)
 	tag("vpguard")
 	if A.raid ~= nil then A.raid(W, taken) end                         -- (step 18: one squad goes for the enemy's generators - 52_rush.ai)
 	tag("raid")
+	if A.joint ~= nil then A.joint(W, taken) end                         -- (step 23: 3v3, the joint push on the enemy's farm - 52_rush.ai)
+	if A.party ~= nil then A.party(W, taken) end                    -- (step 23: two squads for a farm one could not take back - 52_rush.ai)
+	tag("party")
 	if Brain.tactics ~= nil and Brain.tactics.split ~= nil then Brain.tactics.split(W, taken) end   -- (step 14: the orks' second group - 75_tactics.ai)
 	tag("split")
 	Brain.capture.update(W, taken)                                     -- R12: who captures (55_capture.ai); they are not the fist's
@@ -17865,6 +18005,167 @@ function A.raid(W, taken, first)
 	Brain.order(best, O.MOVE, bp.x, best.y, bp.z, { "raid: to the enemy's power point", bp.key, "- nobody of the enemy there: its generators", "dist", f0(bk[2]) })
 end
 
+-- ---- step 23: TWO FOR THE FARM (Malum fb 1666 item 2 'it does not take its generators back', Orca fb 1894 items 4, 8, 9; bench
+-- b42_s0 + c_ref, tools/farm23.py: of 46 farms the orks lost 30 never came back, 14 of them with more than four minutes to
+-- play - in each case ONE squad was sent, met the defender, dropped the job 'in a fight', and the same again later).
+-- When a lone capturer was driven off a power point that was ours (55_capture.ai C.farm_fail) within the last FarmPartyMem (150 s),
+-- TWO free fit squads go together: the near one waits for the far one, the one that can capture takes the point, the other stands
+-- by; a fight on the way belongs to the fight's own rules, and the one outside it comes to the other. Not with less than
+-- FarmPartyArmy (4) fit squads, not into a turret, not against FarmPartyEn (3) squads and more seen there, not when it is the
+-- fist's own objective. Log: 'BR ARMY <t> PARTY GO|END ...'. Brain_FarmParty=0: off.
+A.pt = nil
+A.pt_t = -1000
+local function party_guarded(p, W)
+	local n, r = 0, Brain.num("GenRaidGuardR", 45)
+	for _, tu in ipairs(W.turrets or {}) do if d2(tu.x, tu.z, p.x, p.z) <= r then return true end end
+	for _, e in ipairs(W.en) do if not e.retreating and d2(e.x, e.z, p.x, p.z) <= r then n = n + 1 end end
+	return n >= Brain.num("FarmPartyEn", 3)
+end
+local function party_end(W, why)
+	local pt = A.pt
+	A.pt, A.pt_t = nil, W.now
+	A.rstats.party_end = (A.rstats.party_end or 0) + 1
+	Brain.log("ARMY", "PARTY", "END", "point", pt.key, "why", why, "for", f0(W.now - pt.t0), "s", "n", (A.rstats.party or 0) .. "/" .. A.rstats.party_end)
+end
+function A.party(W, taken, first)
+	if Brain.num("FarmParty", 0) < 1 or Brain.plan == nil or Brain.capture == nil then A.pt = nil; return end
+	local now, roles, C, L = W.now, Brain.roles, Brain.capture, Brain.plan
+	local pt = A.pt
+	if pt ~= nil and pt.tick == now then return end
+	if pt ~= nil then
+		pt.tick = now
+		local p
+		for _, q in ipairs(W.pts) do if q.key == pt.key then p = q end end
+		local a, b = W.by_id[pt.a], W.by_id[pt.b]
+		if p == nil or p.ours then party_end(W, p == nil and "the point is gone" or "the point is ours again"); return end
+		if a == nil or b == nil or a.retreating or b.retreating then party_end(W, "one of the two is gone or on its way home"); return end
+		if now - pt.t0 >= Brain.num("FarmPartySecs", 120) then party_end(W, "it took too long"); return end
+		if party_guarded(p, W) then party_end(W, "too many of the enemy at the point, or a turret"); return end
+		local fa, fb = (a.fight ~= nil or a.hit), (b.fight ~= nil or b.hit)
+		if fa and fb then return end
+		if fa or fb then
+			local u, o = fa and b or a, fa and a or b
+			if not taken[u.id] then
+				taken[u.id] = true
+				A.st[u.id] = { mode = "party", t = now }
+				Brain.order(u, O.AMOVE, o.x, u.y, o.z, { "party: to the other squad, it is in a fight on the way to", p.key, "dist", f0(d2(u.x, u.z, o.x, o.z)) })
+			end
+			return
+		end
+		if taken[a.id] or taken[b.id] then
+			pt.busy = pt.busy or now
+			if now - pt.busy >= Brain.num("FarmPartyBusy", 10) then party_end(W, "another rule has a squad of it") end
+			return
+		end
+		pt.busy = nil
+		local da, db = d2(a.x, a.z, p.x, p.z), d2(b.x, b.z, p.x, p.z)
+		if db < da then a, b, da, db = b, a, db, da end
+		local gap = d2(a.x, a.z, b.x, b.z)
+		taken[a.id], taken[b.id] = true, true
+		A.st[a.id], A.st[b.id] = { mode = "party", t = now }, { mode = "party", t = now }
+		local at = Brain.num("FarmPartyAtD", 20)
+		if da <= at then
+			local cu = (C.can_capture(a, true) and a) or (C.can_capture(b, true) and db <= at and b) or nil
+			if cu ~= nil and not cu.capturing then Brain.order(cu, O.CAPTURE, p.x, p.y, p.z, { "party: takes our farm back", p.key, "dist", f0(d2(cu.x, cu.z, p.x, p.z)) }) end
+			if cu ~= b and db > at then Brain.order(b, O.AMOVE, p.x, b.y, p.z, { "party: to our farm", p.key, "- the other is there", "dist", f0(db) }) end
+		else
+			if gap > Brain.num("FarmPartyGapD", 35) then Brain.order(a, O.MOVE, a.x, a.y, a.z, { "party: waits for the other squad, it is", f0(gap), "m behind, on the way to", p.key })
+			else Brain.order(a, O.AMOVE, p.x, a.y, p.z, { "party: two squads to our farm", p.key, "dist", f0(da) }) end
+			Brain.order(b, O.AMOVE, p.x, b.y, p.z, { "party: two squads to our farm", p.key, "dist", f0(db) })
+		end
+		return
+	end
+	if first or now - A.pt_t < Brain.num("FarmPartyGap", 30) then return end
+	local fit, free = 0, {}
+	for _, u in ipairs(W.army) do
+		local role = roles.of(u)
+		if not u.retreating and (u.eff or 0) >= 0.5 and not roles.is_rear(role) and role ~= "transport" and role ~= "worker" then
+			fit = fit + 1
+			local st = A.st[u.id]
+			if not taken[u.id] and u.fight == nil and not u.hit and not u.home and (u.eff or 0) >= Brain.num("FarmPartyEff", 0.7) and not is_hero(u) and not roles.is_machine(role) and not u.veh
+				and role ~= "setup" and not (C.jobs[u.id] ~= nil and C.jobs[u.id].at) and not (st ~= nil and (st.mode == "post" or st.mode == "retreat" or st.mode == "heal"))
+				and not (Brain.tactics ~= nil and Brain.tactics.riders ~= nil and Brain.tactics.riders[u.id] ~= nil) then table.insert(free, u) end
+		end
+	end
+	if fit < Brain.num("FarmPartyArmy", 4) or table.getn(free) < 2 then return end
+	local obj = L.objective
+	local bp, ba, bb, bs
+	for _, p in ipairs(W.pts) do
+		local f, ff = L.farms[p.key], C.farm_fail[p.key]
+		if p.pow and not p.ours and not p.us_cap and f ~= nil and f.lost ~= nil and ff ~= nil and ff >= f.lost and now - ff <= Brain.num("FarmPartyMem", 150)
+			and C.on_point(p.key) == 0 and not (obj ~= nil and obj.key == p.key) and A.base_of(p.x, p.z, W, Brain.num("ObjHqR", 55) + 10) == nil and not party_guarded(p, W) then
+			local a, b, da, db
+			for _, u in ipairs(free) do                               -- (the two nearest; a tie by the id)
+				local d = d2(u.x, u.z, p.x, p.z)
+				if da == nil or d < da or (d == da and u.id < a.id) then a, b, da, db = u, a, d, da
+				elseif db == nil or d < db or (d == db and u.id < b.id) then b, db = u, d end
+			end
+			if db <= Brain.num("FarmPartyMaxD", 200) and (C.can_capture(a, true) or C.can_capture(b, true)) and (bs == nil or db < bs or (db == bs and p.key < bp.key)) then bp, ba, bb, bs = p, a, b, db end
+		end
+	end
+	if bp == nil then return end
+	A.pt = { key = bp.key, a = ba.id, b = bb.id, t0 = now, tick = now }
+	A.rstats.party = (A.rstats.party or 0) + 1
+	for _, u in ipairs({ ba, bb }) do
+		if C.jobs[u.id] ~= nil then C.release(u, "two squads go for our farm " .. bp.key) end
+		taken[u.id] = true
+		A.st[u.id] = { mode = "party", t = now }
+		Brain.order(u, O.AMOVE, bp.x, u.y, bp.z, { "party: two squads to our farm", bp.key, "dist", f0(d2(u.x, u.z, bp.x, bp.z)) })
+	end
+	Brain.log("ARMY", "PARTY", "GO", "point", bp.key, "squads", ba.id, Brain.short(ba.key), bb.id, Brain.short(bb.key), "why", "one squad was driven off our farm " .. f0(now - C.farm_fail[bp.key]) .. " s ago: two go together", "dist", f0(bs), "n", A.rstats.party)
+end
+
+-- ---- step 23: THE JOINT PUSH WALKS (80_team.ai T.joint decides where and when; bench va_M9, Argus: the fist waited for its
+-- 'less than 0.75 of the army together' and at its STAGE edges, the centre came to the farm with 1-2 squads of 7). Every free squad of
+-- the line - in no fight, not shot at, eff JointEff 0.5+, no worker, not of the rear - goes by itself: 'gather' to the rally
+-- place, 'go' to the farm; there the nearest one that can takes the point, the others break the generators (W.blds within
+-- JointBldR 45 m), then stand by. A fight at home (PlanFightHomeR 70) stops it. Brain_JointWalk=0: only the fist goes.
+function A.joint(W, taken)
+	local T, C, roles = Brain.team, Brain.capture, Brain.roles
+	local j = T ~= nil and T.jp or nil
+	if j == nil or Brain.num("JointWalk", 1) < 1 then return end
+	if W.home ~= nil then
+		for _, F in ipairs(W.fights) do if d2(F.x, F.z, W.home.x, W.home.z) <= Brain.num("PlanFightHomeR", 70) then return end end
+	end
+	local p = j.p
+	local list = {}
+	for _, u in ipairs(W.army) do
+		local role = roles.of(u)
+		local st = A.st[u.id]
+		if not taken[u.id] and not u.retreating and u.fight == nil and not u.hit and (u.eff or 0) >= Brain.num("JointEff", 0.5) and not roles.is_rear(role) and role ~= "worker" and role ~= "transport"
+			and not (C ~= nil and C.jobs[u.id] ~= nil) and not (st ~= nil and (st.mode == "retreat" or st.mode == "heal")) then table.insert(list, u) end
+	end
+	local tx, tz = p.x, p.z
+	if j.phase == "gather" then tx, tz = j.rx, j.rz end
+	local cap, cd
+	if j.phase == "go" and not p.us_cap and not p.ours then
+		for _, u in ipairs(list) do
+			local d = d2(u.x, u.z, p.x, p.z)
+			if d <= Brain.num("JointBldR", 45) and C ~= nil and C.can_capture(u, true) and (cd == nil or d < cd) then cap, cd = u, d end
+		end
+	end
+	for _, u in ipairs(list) do
+		local d = d2(u.x, u.z, tx, tz)
+		taken[u.id] = true
+		A.st[u.id] = { mode = "joint", key = j.key, t = W.now }
+		if u == cap then
+			if not u.capturing then Brain.order(u, O.CAPTURE, p.x, p.y, p.z, { "joint push: takes the enemy's farm", p.key, "dist", f0(d) }) end
+		else
+			local b, bd
+			if j.phase == "go" and not u.capturing and d <= Brain.num("JointBldR", 45) + 15 then
+				for _, x in ipairs(W.blds or {}) do
+					local bx = d2(x.x, x.z, u.x, u.z)
+					if d2(x.x, x.z, p.x, p.z) <= Brain.num("JointBldR", 45) and (bd == nil or bx < bd) then b, bd = x, bx end
+				end
+			end
+			if b ~= nil then Brain.order(u, O.ATTACK_BLD, b.x, b.y, b.z, { "joint push: breaks the generator at", b.key, "dist", f0(bd) })
+			elseif not u.capturing and d > Brain.num("JointAtD", 14) then
+				Brain.order(u, O.AMOVE, tx, p.y, tz, { "joint push:", j.phase == "gather" and "to the rally place before the farm" or "to the enemy's farm", p.key, "dist", f0(d) })
+			end
+		end
+	end
+end
+
 	end
 	eliteai_brain_52_rush()
 end
@@ -18220,8 +18521,11 @@ local function threat_at(x, z, W, r, secs)
 	return false
 end
 -- the jobs on a point
+C.farm_fail = {}
+C.can_capture = can_capture
 function C.on_point(key)
 	local n = 0
+	if Brain.army ~= nil and Brain.army.pt ~= nil and Brain.army.pt.key == key then n = n + 1 end        -- (step 23: two squads are on their way to it - A.party)
 	for _, j in pairs(C.jobs) do if j.key == key then n = n + 1 end end        -- (a count: the order of pairs() does not matter)
 	if C.here_j ~= nil then for _, h in pairs(C.here_j) do if h.key == key then n = n + 1 end end end   -- (step 19, a count: a squad that stands at the point and takes it)
 	return n
@@ -18262,6 +18566,9 @@ local function drop(id, u, why, done)
 	C.jobs[id] = nil
 	if done then C.stats.done = C.stats.done + 1 else C.stats.dropped = C.stats.dropped + 1 end
 	if done and j.hero then C.stats.hero_done = C.stats.hero_done + 1 end
+	-- (step 23: a lone capturer driven off a farm of ours is remembered - the next go is two squads: A.party, 52_rush.ai)
+	if not done and (string.find(why, "in a fight", 1, true) == 1 or string.find(why, "alone against", 1, true) == 1 or string.find(why, "the enemy is at the point", 1, true) == 1
+		or string.find(why, "it retreats", 1, true) == 1 or string.find(why, "the retreat", 1, true) == 1) then C.farm_fail[j.key] = Brain.now end
 	-- (step 11: a capturer whose point is ours gets its next point in the same tick, not CapSecs later - in between the
 	-- fist's 'join the fist' turned it round)
 	if done and Brain.num("CapRun", 1) >= 1 then C.t_pick = -100 end
@@ -19003,7 +19310,7 @@ local want = 1
 	local max_side, free_open = 0, false
 	if n_army >= 2 then
 		max_side = math.min(Brain.num("CapJobsMax", 2), math.max(1, math.floor(n_army / 3)))
-		if Brain.plan.push ~= nil then max_side = math.min(max_side, Brain.num("PushCapJobs", 1)) end   -- (step 7: the push keeps the fist whole)
+		if Brain.plan.whole() then max_side = math.min(max_side, Brain.num("PushCapJobs", 1)) end   -- (step 7: the push keeps the fist whole)
 		-- the opening (step 3, against people): in the first OpeningSecs they capture with nearly every squad, one a point
 		-- (bench, k_1c56ef_0m52, 0:52-1:32: the human had 14 % of his army within 40 m of its centre, we 51-65 %; lib2
 		-- r7_ork_0031c6: 39 %) - also after the first enemy squad was seen. All but one squad may capture (CapJobsOpening 3
@@ -19043,7 +19350,7 @@ local want = 1
 		-- CapQuietD (100 m) of the squad, the fist's inner squads too. The fist is whole again the second it matters: a
 		-- squad whose point does not burn is called to any fight of ours within reach (A.join). Brain_CapQuiet=0: off.
 		local qc = kprof ~= nil and kprof.quiet_caps or nil
-		if qc ~= nil and Brain.num("CapQuiet", 1) >= 1 and not free_open and not opening and not in_fight and Brain.plan.push == nil then
+		if qc ~= nil and Brain.num("CapQuiet", 1) >= 1 and not free_open and not opening and not in_fight and not Brain.plan.whole() then
 			local quiet = true
 			local qr, reach_j = Brain.num("CapQuietR", qc.r or 100), Brain.num("JoinReachD", (kprof.join_fight and kprof.join_fight.reach) or 150)
 			for _, e in ipairs(W.en) do if not e.retreating and d2(e.x, e.z, cx, cz) <= qr then quiet = false; break end end
@@ -19162,7 +19469,7 @@ local want = 1
 		if not opening and n_all > 0 and n_ours == 0 and Brain.num("CapRunNone", 1) >= 1 then want = math.max(want, n_army - 1) end
 		if opening then want = math.max(want, max_side) end                 -- (the opening of step 3: all but one squad, CapJobsOpening at most)
 		if race_jobs then want = want + 1 end
-		if Brain.plan.push ~= nil then want = math.min(want, Brain.num("PushRunJobs", 2)) end
+		if Brain.plan.whole() then want = math.min(want, Brain.num("PushRunJobs", 2)) end
 		if in_fight and Brain.num("CapRunInFight", 1) < 1 then want = math.min(want, max_side) end
 		if open_fight then                                                    -- (step 14: the capturers and CapOpenFightJobs other squads)
 			local capj = 0
@@ -19194,8 +19501,17 @@ local want = 1
 			end
 		end
 		want = math.max(math.min(want, table.getn(open), n_army - 1), 0)
+		-- Step 22: a mob holding the objective or taking a nearby VP is already
+		-- away from the army. Count it before sending another mob across the map.
+		-- Keep the opening, emergency VP race and recovery from zero points.
+		local budget = s_current_race == "orks" and not opening and n_ours > 0
+			and rk < Brain.num("RaceAlarmK", 2.5) and Brain.num("OrkCapBudget", 0) >= 1
 		local run_n = 0
-		for _, j in pairs(C.jobs) do if j.why ~= "fist objective" then run_n = run_n + 1 end end   -- (a count)
+		for _, j in pairs(C.jobs) do if budget or j.why ~= "fist objective" then run_n = run_n + 1 end end
+		if budget then
+			for id in pairs(C.here_j or {}) do if C.jobs[id] == nil then run_n = run_n + 1 end end
+			want = math.min(want, 2)
+		end
 		Brain.say("CAP", "runners", 60, { "runners", "want", want, "now", run_n, "army", n_army, "points ours", n_ours, "of", n_all, "open", table.getn(open),
 			poor and "poor" or "-", opening and "opening" or "-", "race", Brain.f2(rk) }, want .. "|" .. (poor and 1 or 0))
 		local E = Brain.economy
@@ -19597,6 +19913,7 @@ R.PROFILES = {
 		-- narrower than the attributes (the stomps: the enemy within 7 m, not the 10 of the radius).
 		casts = {
 			["race_ork/troops/ork_stikkbommas"] = {
+				{ k = R.ABIL.ORK_STIKKBOMB, at = "garrison", max = 55, name = "stikkbomb", ff = true },
 				{ k = R.ABIL.ORK_STIKKBOMB, at = "setup", max = 55, name = "stikkbomb", ff = true },
 				{ k = R.ABIL.ORK_STIKKBOMB, at = "clump", max = 55, name = "stikkbomb", ff = true },
 				-- (the stun bomb: 20-60 m by the attributes - step 6 threw it at 0-28 and 1 of 20 took)
@@ -21332,7 +21649,8 @@ function B.on_fight(u, role, F, W)
 						local arm = (e.d and e.d.arm) or (e.veh and "veh" or "inf")
 						local inf = (arm ~= "veh" and arm ~= "bld" and not e.veh)
 						local ok = false
-						if c.at == "setup" then ok = inf and e.d ~= nil and e.d.setup == 1
+						if c.at == "garrison" then ok = inf and e.inside and Brain.num("OrkGarrison", 0) >= 1
+						elseif c.at == "setup" then ok = inf and e.d ~= nil and e.d.setup == 1
 						elseif c.at == "clump" then ok = inf and (e.n or 1) >= 3 and not e.mel
 						elseif c.at == "melee" then ok = inf and e.mel == true
 						elseif c.at == "inf" or c.at == "near" then ok = inf
@@ -21347,6 +21665,10 @@ function B.on_fight(u, role, F, W)
 						if ok and c.tsup ~= nil and Brain.num(c.tsup, 1) >= 1 and inf and e.sq ~= nil and type(Squad_IsSuppressed) == "function" and Squad_IsSuppressed(e.sq) ~= true then ok = false end
 						if ok and c.ff then
 							for _, w in ipairs(W.own) do if w.id ~= u.id and Brain.d2(w.x, w.z, e.x, e.z) <= Brain.num("CastFfR", 6) then ok = false; break end end
+							-- Apply the ally check to the fallback entries too.
+							if ok and c.k == Brain.roles.ABIL.ORK_STIKKBOMB and Brain.team ~= nil and Brain.num("OrkGarrison", 0) >= 1 then
+								for _, w in ipairs(Brain.team.list or {}) do if Brain.d2(w.x, w.z, e.x, e.z) <= Brain.num("CastFfR", 6) then ok = false; break end end
+							end
 						end
 						-- (step 10, Orca fb 1189 'the grenades of several squads into different places, to cover more models': a
 						-- place where a bomb of ours is already on its way - B.hazards - gets no second one; the next thrower
@@ -21426,8 +21748,13 @@ function B.global_pos(W)
 			and (g.tier == nil or ((Brain.economy ~= nil and Brain.economy.tier_now) or 1) >= g.tier) then
 			-- whom
 			local t, why
+			local check_roks = g.pat == "ork_damage_target_rokks" and Brain.num("OrkRokCheck", 0) >= 1
 			local function clear(x, z)
-				for _, w in ipairs(W.own) do if Brain.d2(w.x, w.z, x, z) <= Brain.num("GlobalPosFfR", 18) then return false end end
+				local radius = Brain.num("GlobalPosFfR", 18)
+				for _, w in ipairs(W.own) do if Brain.d2(w.x, w.z, x, z) <= radius then return false end end
+				if check_roks and Brain.team ~= nil then
+					for _, w in ipairs(Brain.team.list or {}) do if Brain.d2(w.x, w.z, x, z) <= radius then return false end end
+				end
 				return true
 			end
 			-- Step 10 (P2.7, Orca fb 1138 'the roks at two squads and more, or at lootas that are set up'): the target must
@@ -21440,6 +21767,14 @@ function B.global_pos(W)
 			-- resource and drop the roks into that crowd'): the place the kommandos knocked a crowd down at within the
 			-- last DocKnockSecs (4 s) - 75_tactics.ai T.knock - is the roks' first target. Brain_DocRokKnock=0: off.
 			local kn = Brain.tactics ~= nil and Brain.tactics.on() and Brain.tactics.knock or nil
+			-- A knockdown is a location, not a promise the crowd is still there.
+			if check_roks and kn ~= nil then
+				local n = 0
+				for _, e in ipairs(W.en) do
+					if not e.retreating and not e.veh and Brain.d2(e.x, e.z, kn.x, kn.z) <= Brain.num("GlobalPosClumpR", 10) then n = n + 1 end
+				end
+				if n < Brain.num("GlobalPosClumpN", 2) then kn = nil end
+			end
 			if kn ~= nil and W.now - kn.t <= Brain.num("DocKnockSecs", 4) and Brain.num("DocRokKnock", 1) >= 1 and clear(kn.x, kn.z) then
 				t, why = { x = kn.x, y = kn.y, z = kn.z }, "a crowd of the enemy the kommandos knocked down " .. Brain.f0(W.now - kn.t) .. " s ago (the doctrine)"
 			end
@@ -23108,7 +23443,7 @@ function T.split(W, taken)
 			if not mine and c ~= nil and d2(busy.x, busy.z, c.x, c.z) <= Brain.num("DocSplitFightR", 150) then why = "the fist's fight " .. busy.key .. " is not held (ratio " .. Brain.f2(busy.ratio_all or 0) .. "): everybody to it" end
 		end
 		if why == nil and now - sp.t0 > Brain.num("DocSplitSecs", 150) then why = "it took too long" end
-		if why == nil and L.push ~= nil then why = "the push: one fist" end
+		if why == nil and L.whole() then why = "the push: one fist" end
 		if why == nil and (p == nil or p.ours) then
 			local np = target(sp.ids)
 			if np == nil then why = "the point is ours and no other needs the group"
@@ -23146,7 +23481,7 @@ function T.split(W, taken)
 		end
 		return
 	end
-	if now - T.sp_rest < Brain.num("DocSplitRestSecs", 40) or busy ~= nil or L.push ~= nil or L.assault ~= nil then return end
+	if now - T.sp_rest < Brain.num("DocSplitRestSecs", 40) or busy ~= nil or L.whole() or L.assault ~= nil then return end
 	if Brain.economy ~= nil and Brain.economy.recover ~= nil then return end
 	local free = {}
 	for _, u in ipairs(W.army) do if not taken[u.id] and u.fight == nil and fit(u) and (C.jobs[u.id] == nil) and u.id ~= C.ded then table.insert(free, u) end end
@@ -23267,6 +23602,7 @@ local T = Brain.team
 local d2 = Brain.d2
 T.claims, T.t, T.allies, T.stats = {}, -100, 0, { yields = 0 }
 
+T.homes = {}
 local function api()
 	if T.api ~= nil then return T.api end
 	T.api = {
@@ -23285,6 +23621,11 @@ end
 local function scan(W)
 	local a = api()
 	local list, n_allies = {}, 0
+	-- Step 22: allied production queues are not visible. Use a short opening
+	-- rotation based on player IDs, identifying allied orks from living squads.
+	T.ork_before, T.ork_lootas = 0, 0
+	local watch = s_current_race == "orks" and W.now < 210 and Brain.num("OrkTeamLootas", 0) >= 1
+		and type(Squad_GetBlueprintName) == "function"
 	if not a.ok then return list, 0 end
 	for i = 1, World_GetPlayerCount() do
 		local p = World_GetPlayerAt(i)
@@ -23292,14 +23633,24 @@ local function scan(W)
 			local pid = Player_GetID(p)
 			if pid ~= nil and pid ~= s_selfplayerid then
 				n_allies = n_allies + 1
+				local ork = false
 				local sg = Player_GetSquads(p)
 				local cnt = sg and SGroup_CountSpawned(sg) or 0
 				for j = 1, cnt do
 					local sq = SGroup_GetSpawnedSquadAt(sg, j)
 					-- (an empty squad has no position: counted first - 10_perception.ai does the same)
 					if sq ~= nil and Squad_Count(sq) > 0 then
+						if watch then
+							local name = Brain.bp_key(Squad_GetBlueprintName(sq))
+							if not ork and string.find(name, "race_ork/", 1, true) == 1 then
+								ork = true
+								if pid < s_selfplayerid then T.ork_before = T.ork_before + 1 end
+							end
+							if name == "race_ork/troops/ork_lootas" then T.ork_lootas = T.ork_lootas + 1 end
+						end
 						local pos = Squad_GetPosition(sq)
 						if pos ~= nil and pos.x ~= nil and pos.z ~= nil then
+							if W.now <= Brain.num("JointHomeT", 40) and T.homes[pid] == nil then T.homes[pid] = { x = pos.x, z = pos.z } end   -- (step 23, T.joint: where this ally started)
 							local e = { pid = pid, x = pos.x, z = pos.z, veh = (SquadQuery_IsVehicle(sq) == true) }
 							if a.cmd and Squad_HasActiveCommand(sq) == true then
 								local c = Squad_GetActiveCommand(sq)
@@ -23552,6 +23903,133 @@ function T.revive(W, taken)
 			end
 		end
 	end
+end
+
+-- ---- step 23: THE JOINT PUSH (the owner's doctrine for 3v3, 22.12: 'each computer goes its own lane and captures points; then
+-- the centre one joins one of the allies and in the first push they reach the generators and destroy them; then, by the
+-- situation, they go and help the third - so that the second generator farm falls too') ------------------------------------
+-- T.joint(W, c) - called by 20_plan.ai L.update when no fight pulls the fist; returns an objective or nil. Two allies or more.
+-- NO SHARED MEMORY: the lanes come from where each player STARTED (T.homes, ours is W.home), the farm from who owns the power
+-- points - every brain of the team sees the same and picks the same farm and the same pair:
+--   lanes: the players in the order of their homes across the line 'our homes - the enemy's'; the middle one is the CENTRE;
+--   the farm: the enemy's power point on ITS side (not under its base) nearest to the centre's home + the nearest other home;
+--   the pair: the centre and the ally whose home is nearest to that farm. The third plays its own game;
+--   the FIRST farm fallen (it is not the enemy's any more): the next push is everybody's - the third is helped at the second.
+-- PHASES: 'gather' JointRallyD (55 m) before the farm on our side, until an ally's JointNear (2) squads stand within JointNearR
+-- (45 m) of the place, or JointWait (25 s) there, JointGather (75 s) at most; then 'go': the fist takes the point, the raze rule breaks what stands.
+-- From JointFrom (210 s) on, with JointArmy (3) fit free squads, not while the race alarms; JointSecs (120 s) of 'go' at most, the
+-- next one not before JointGap (45 s). Log: 'BR TEAM <t> JOINT START|GO|END ...'. Brain_JointPush=0: off.
+T.jp, T.jp_end, T.jp_n = nil, -1000, 0
+-- who plays where: { order = { { pid, x, z, lat } ... }, mid = pid of the centre }; nil until everything is known
+function T.lanes(W)
+	if T.lane ~= nil then return T.lane end
+	if W.home == nil or W.ehq == nil or table.getn(W.ehq) == 0 then return nil end
+	local l = { { pid = s_selfplayerid or 0, x = W.home.x, z = W.home.z } }
+	for _, pid in ipairs(Brain.keys(T.homes)) do table.insert(l, { pid = pid, x = T.homes[pid].x, z = T.homes[pid].z }) end
+	local n = table.getn(l)
+	if n < 3 then return nil end
+	local ex, ez, ox, oz = 0, 0, 0, 0
+	for _, h in ipairs(W.ehq) do ex, ez = ex + h.x / table.getn(W.ehq), ez + h.z / table.getn(W.ehq) end
+	for _, h in ipairs(l) do ox, oz = ox + h.x / n, oz + h.z / n end
+	for _, h in ipairs(l) do h.lat = (h.x - ox) * -(ez - oz) + (h.z - oz) * (ex - ox) end
+	table.sort(l, function(a, b) if a.lat ~= b.lat then return a.lat < b.lat end; return a.pid < b.pid end)
+	T.lane = { order = l, mid = l[math.floor((n + 1) / 2)] }
+	Brain.log("TEAM", "LANES", "centre", "p" .. T.lane.mid.pid, "order", "p" .. l[1].pid, "p" .. l[2].pid, "p" .. l[3].pid, "we", "p" .. tostring(s_selfplayerid))
+	return T.lane
+end
+-- the enemy's generator farm: a power point on the ENEMY'S side - nearer to an enemy HQ than JointSideK (0.8) x the way to the nearest
+-- of our homes - and not under its base. (bench va_K8, Argus: 'JOINT GO point 4/-1' - the middle of the map, 'gathers before
+-- the enemy's farm 122/76' - our own lost point: any power point in the enemy's hands was 'its farm')
+local function enemy_side(p, W, lane)
+	local e, o
+	for _, h in ipairs(W.ehq) do local d = d2(p.x, p.z, h.x, h.z); if e == nil or d < e then e = d end end
+	for _, h in ipairs(lane.order) do local d = d2(p.x, p.z, h.x, h.z); if o == nil or d < o then o = d end end
+	return e ~= nil and o ~= nil and e > Brain.num("ObjHqR", 55) and e < Brain.num("JointSideK", 0.8) * o
+end
+-- the farm of this push and the partner of the centre
+local function joint_pick(W, lane)
+	local bp, bs, bw
+	for _, p in ipairs(W.pts) do
+		if p.pow and p.enemy then
+			if enemy_side(p, W, lane) then
+				local w, wd
+				for _, h in ipairs(lane.order) do
+					local d = d2(h.x, h.z, p.x, p.z)
+					if h ~= lane.mid and (wd == nil or d < wd) then w, wd = h, d end
+				end
+				local sc = d2(lane.mid.x, lane.mid.z, p.x, p.z) + wd
+				if bs == nil or sc < bs or (sc == bs and p.key < bp.key) then bp, bs, bw = p, sc, w end
+			end
+		end
+	end
+	return bp, bw
+end
+local function joint_end(W, why)
+	Brain.log("TEAM", "JOINT", "END", "point", T.jp.key, "phase", T.jp.phase, "why", why, "for", Brain.f0(W.now - T.jp.t0), "s", "fallen", T.jp_n)
+	T.jp, T.jp_end = nil, W.now
+end
+function T.joint(W, c)
+	if Brain.num("JointPush", 1) < 1 or (T.allies or 0) < 2 then T.jp = nil; return nil end
+	local only = Brain.num("JointTeam", -1)                              -- (bench: only this team pushes; -1 = both)
+	if only >= 0 and only ~= s_self_team then return nil end
+	local now, L = W.now, Brain.plan
+	local lane = T.lanes(W)
+	if lane == nil then return nil end
+	local fit = table.getn(L.free or {})
+	local j = T.jp
+	-- (the farms that fell, counted by all three from the same picture: whose push took them does not matter)
+	T.jp_seen = T.jp_seen or {}
+	for _, q in ipairs(W.pts) do
+		if q.pow and now >= Brain.num("JointFrom", 210) and enemy_side(q, W, lane) then
+			if q.enemy then T.jp_seen[q.key] = true elseif T.jp_seen[q.key] then T.jp_seen[q.key] = nil; T.jp_n = T.jp_n + 1 end
+		end
+	end
+	if j ~= nil then
+		local p
+		for _, q in ipairs(W.pts) do if q.key == j.key then p = q end end
+		if p == nil or not p.enemy then joint_end(W, "the farm is not the enemy's any more"); return nil end
+		if now - (j.tg or (j.t0 + Brain.num("JointGather", 75))) > Brain.num("JointSecs", 120) then joint_end(W, "it took too long"); return nil end
+		if fit < Brain.num("JointStop", 2) then joint_end(W, "too few squads left"); return nil end
+		if L.race_alarm(W) then joint_end(W, "the race alarms: the victory points first"); return nil end
+		j.p = p
+	else
+		if now < Brain.num("JointFrom", 210) or now - T.jp_end < Brain.num("JointGap", 45) or fit < Brain.num("JointArmy", 3) or L.race_alarm(W) then return nil end
+		local p, w = joint_pick(W, lane)
+		if p == nil then return nil end
+		local me = s_selfplayerid or 0
+		if T.jp_n == 0 and me ~= lane.mid.pid and me ~= w.pid then
+			return nil                                                       -- (the third plays its own game until the first farm falls)
+		end
+		local hx, hz = (lane.mid.x + w.x) / 2, (lane.mid.z + w.z) / 2
+		local d = math.max(d2(hx, hz, p.x, p.z), 1)
+		local r = math.min(Brain.num("JointRallyD", 55), d)
+		j = { key = p.key, p = p, t0 = now, phase = "gather", rx = p.x + (hx - p.x) / d * r, rz = p.z + (hz - p.z) / d * r }
+		T.jp = j
+		-- (the squads that only WALK to a side point come along; the ones that capture finish)
+		local C = Brain.capture
+		if C ~= nil and C.jobs ~= nil and Brain.num("JointWhole", 1) >= 1 then
+			for _, id in ipairs(Brain.keys(C.jobs)) do
+				local u = W.by_id ~= nil and W.by_id[id] or nil
+				if u ~= nil and not C.jobs[id].at and not u.capturing then C.release(u, "the joint push: it goes with the army") end
+			end
+		end
+		Brain.log("TEAM", "JOINT", "START", "point", p.key, "pair", "p" .. lane.mid.pid, "p" .. w.pid, T.jp_n > 0 and "(everybody: the first farm fell)" or "(the first push)", "rally", Brain.f0(j.rx), Brain.f0(j.rz), "fit", fit)
+	end
+	if j.phase == "gather" then
+		local at = 0
+		for _, e in ipairs(T.list or {}) do if d2(e.x, e.z, j.rx, j.rz) <= Brain.num("JointNearR", 45) then at = at + 1 end end
+		local n_here = 0
+		for _, u in ipairs(W.army or {}) do if not u.retreating and d2(u.x, u.z, j.rx, j.rz) <= Brain.num("JointNearR", 45) then n_here = n_here + 1 end end
+		local here = d2(c.x, c.z, j.rx, j.rz) <= Brain.num("JointNearR", 45) or n_here >= math.max(2, math.floor(fit / 2))
+		if here then j.th = j.th or now end
+		if here and (at >= Brain.num("JointNear", 2) or now - j.th >= Brain.num("JointWait", 25)) or now - j.t0 >= Brain.num("JointGather", 75) then
+			j.phase, j.tg = "go", now
+			Brain.log("TEAM", "JOINT", "GO", "point", j.key, "allied squads here", at, "after", Brain.f0(now - j.t0), "s")
+		else
+			return { kind = "guard", key = "joint", joint = true, x = j.rx, y = j.p.y, z = j.rz, why = "the joint push gathers before the enemy's farm " .. j.key, score = 0 }
+		end
+	end
+	return { kind = "take", key = j.key, joint = true, x = j.p.x, y = j.p.y, z = j.p.z, why = "the joint push: the enemy's farm, together with an ally", score = 0 }
 end
 
 	end

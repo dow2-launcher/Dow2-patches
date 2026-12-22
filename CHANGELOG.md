@@ -4,6 +4,11 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.142 — 2026-12-22
+New AI 43 (store newai, step 23)
+- New AI 43. In 3v3, Orks and Space Marines now attack together: the centre player and a neighbour gather and go for the enemy generator farm, then the whole team goes for the second one. Lost squad leaders are bought again, and Space Marines spend saved resources more readily. The AI settings are read once per match, which reduces lag with several New AI players.
+- Only the compiled default.ai changes. The DLL and game attributes are unchanged. `[Lua] Brain_JointPush=0` turns the joint attack off.
+
 ## 0.2.141 — 2026-12-18
 ShadowLab 1 (shadowlab, optional for Elite and vanilla)
 - Ctrl+F11 switches the renderer between its existing shadow level and off during play. Another press or leaving the world restores the original level and map size. No configuration file edits.
