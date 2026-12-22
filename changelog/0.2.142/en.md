@@ -1,0 +1,1 @@
+- New AI 43. In 3v3, Orks and Space Marines now attack together: the centre player and a neighbour gather and go for the enemy generator farm, then the whole team goes for the second one. Lost squad leaders are bought again, and Space Marines spend saved resources more readily. The AI settings are read once per match, which reduces lag with several New AI players.
