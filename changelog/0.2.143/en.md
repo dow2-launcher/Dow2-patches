@@ -1,0 +1,1 @@
+- New add-on Group cast (off by default). In Elite some heroes have their own copy of a squad ability, so one order moved only the hero. Now the Warp Spider Exarch and Warp Spider squads teleport together again, and the Farseer's Fleet of Foot also starts for her selected infantry that has it. Other players don't need it.
