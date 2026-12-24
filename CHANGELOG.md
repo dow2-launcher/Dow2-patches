@@ -4,6 +4,11 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.143 — 2026-12-24
+GroupCast 1 (new, store groupcast, experiment, off by default, Elite)
+- One ability order reaches the whole selection where Elite gave the hero his own copy of a squad ability: the Warp Spider Exarch and Warp Spiders teleport together again, and the Farseer's Fleet of Foot also starts for her selected infantry that has it.
+- Client side: the game's own ability orders through the HUD's CommandProxy. Other players don't need it.
+
 ## 0.2.142 — 2026-12-22
 New AI 43 (store newai, step 23)
 - New AI 43. In 3v3, Orks and Space Marines now attack together: the centre player and a neighbour gather and go for the enemy generator farm, then the whole team goes for the second one. Lost squad leaders are bought again, and Space Marines spend saved resources more readily. The AI settings are read once per match, which reduces lag with several New AI players.

@@ -946,5 +946,23 @@
       "fr": "Corrige un plantage du jeu au chargement d'une carte ou au début d'une partie quand l'atlas de textures des effets déborde (vu sur Hades Wastes). La texture qui ne rentre pas est ignorée, comme le jeu le prévoyait.",
       "de": "Behebt einen Spielabsturz beim Laden einer Karte oder zu Beginn eines Matches, wenn der Texturatlas der Effekte überläuft (gesehen auf Hades Wastes). Die Textur, die nicht passt, wird ausgelassen, wie vom Spiel vorgesehen."
     }
+  },
+  "groupcast": {
+    "category": "experiment",
+    "order": 1170,
+    "name": {
+      "en": "Group cast",
+      "ru": "Group cast",
+      "es": "Group cast",
+      "fr": "Group cast",
+      "de": "Group cast"
+    },
+    "description": {
+      "en": "In Elite some heroes have their own copy of a squad ability, so one order moved only the hero. With this add-on the Warp Spider Exarch and Warp Spider squads teleport together again, and the Farseer shares Fleet of Foot with her infantry. Only your own selected squads; other players don't need it.",
+      "ru": "В Elite у некоторых героев своя копия способности отряда, поэтому общий приказ выполнял только герой. С этим дополнением экзарх варп-пауков и отряды пауков снова телепортируются вместе, а «быстрый бег» видящей включается и у её пехоты. Действует только на ваши выделенные отряды, другим игрокам ставить не нужно.",
+      "es": "En Elite algunos héroes tienen su propia copia de una habilidad de escuadra y la orden común solo la cumplía el héroe. Con este complemento el Exarca Araña de Disformidad y sus escuadras vuelven a teletransportarse juntos, y la Vidente comparte la carrera con su infantería. Solo tus escuadras seleccionadas; los demás jugadores no lo necesitan.",
+      "fr": "Dans Elite, certains héros ont leur propre copie d'une capacité d'escouade : l'ordre commun n'était suivi que par le héros. Avec ce module, l'Exarque Araignée Spectrale et ses escouades se téléportent de nouveau ensemble, et la Prophétesse partage la course avec son infanterie. Seulement vos escouades sélectionnées ; les autres joueurs n'en ont pas besoin.",
+      "de": "In Elite haben manche Helden eine eigene Kopie einer Truppfähigkeit, daher führte nur der Held den gemeinsamen Befehl aus. Mit diesem Add-on teleportieren sich der Warpspinnen-Exarch und die Warpspinnen-Trupps wieder gemeinsam, und die Runenprophetin teilt den Sprint mit ihrer Infanterie. Nur eigene ausgewählte Trupps; andere Spieler brauchen es nicht."
+    }
   }
 }

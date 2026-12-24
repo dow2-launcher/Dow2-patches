@@ -34,6 +34,7 @@ all: $(OUT)/UIFilter.dll
 all: $(OUT)/EliteMaps.dll
 all: $(OUT)/OverwatchOnce.dll
 all: $(OUT)/CtrlAttack.dll
+all: $(OUT)/GroupCast.dll
 all: $(OUT)/SpeechStreakFix.dll
 all: $(OUT)/ParallelPose.dll
 all: $(OUT)/ParallelDraw.dll
@@ -254,6 +255,10 @@ $(OUT)/NoHints.dll: nohints/nohints.c | $(OUT)
 
 # 11.11.2026: Ctrl + right-click on the ground = the game's own attack-ground order (core action G) for the squads that can
 $(OUT)/CtrlAttack.dll: ctrlattack/ctrlattack.c | $(OUT)
+	$(CC) $(CFLAGS) -shared -o $@ $< -static-libgcc
+
+# 24.12.2026: one ability order for the hero and the squads whose ability Elite split (Warp Spiders' teleport, the Farseer's run)
+$(OUT)/GroupCast.dll: groupcast/groupcast.c | $(OUT)
 	$(CC) $(CFLAGS) -shared -o $@ $< -static-libgcc
 
 # 03.11.2026: a jump order lost on an obstacle hop (Autarch) is sent again - client side, the game's own order
