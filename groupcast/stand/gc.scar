@@ -1,0 +1,51 @@
+-- STAND ONLY (GroupCast): the Warp Spider hero + two Warp Spider squads, the Farseer + guardians + rangers of player 1. Each
+-- phase selects squads and points the camera at a target; drive.sh presses the hotkey and clicks the screen centre (the
+-- HUD's own order). 2.5-7 s after a phase the way of every squad since the phase began is logged.
+local L = eliteai_log or (string and string.eliteai_log) or print
+GC = { ph = 0, s = {} }
+local PH = { { 24, "tele", { "hero", "sp1", "sp2" } }, { 37, "tele", { "sp1", "sp2" } }, { 50, "tele", { "hero", "sp1", "sp2" } },
+	{ 63, "tele", { "hero", "sp1" } }, { 76, "tele", { "hero" } }, { 89, "fleet", { "far", "gu", "ra" } } }
+local NAMES = { "hero", "sp1", "sp2", "far", "gu", "ra" }
+local BP = { hero = "heroes/eld_warp_spider", sp1 = "troops/eld_warp_spider", sp2 = "troops/eld_warp_spider", far = "heroes/eld_farseer",
+	gu = "troops/eld_guardian", ra = "troops/eld_ranger" }
+local function off(p, dx, dz) return World_Pos(p.x + dx, p.y, p.z + dz) end
+function GC_Setup()
+	GC.P = World_GetPlayerAt(1)
+	local b = Player_GetStartingPosition(GC.P); local l = math.sqrt(b.x * b.x + b.z * b.z)
+	GC.dx, GC.dz = -b.x / l, -b.z / l
+	local g = SGroup_CreateIfNotFound("gc_g")
+	for i, n in ipairs(NAMES) do
+		local sp = off(b, GC.dx * 30 + GC.dz * (i - 3) * 7, GC.dz * 30 - GC.dx * (i - 3) * 7)
+		GC.s[n] = Squad_CreateAndSpawnToward(World_GetPropertyBagGroupID("sbps/pvp/race_eldar/" .. BP[n]), GC.P, 0, sp, off(sp, GC.dx * 30, GC.dz * 30))
+		SGroup_Add(g, GC.s[n])
+	end
+	SGroup_SetInvulnerable(g, true)
+	L("GC READY")
+end
+local function snap() GC.p0 = {}; GC.e0 = {}; for _, n in ipairs(NAMES) do GC.p0[n] = Squad_GetPosition(GC.s[n]); GC.e0[n] = Squad_GetEnergy(GC.s[n]) end end
+function GC_Tick0()
+	if not GC.s.ra then return end
+	local gt = World_GetGameTime()
+	local q = PH[GC.ph + 1]
+	if q and gt >= q[1] then
+		GC.ph = GC.ph + 1; GC.t0 = gt; GC.rep = false
+		for _, n in ipairs(NAMES) do Misc_SelectSquad(GC.s[n], false); Squad_ModifyEnergy(GC.s[n], 500) end
+		for _, n in ipairs(q[3]) do Misc_SelectSquad(GC.s[n], true) end
+		local c = Squad_GetPosition(GC.s[q[3][1]]); local sgn = (GC.ph == 4) and -1 or 1
+		GC.tp = off(c, sgn * GC.dx * 28, sgn * GC.dz * 28)
+		Camera_FocusOnPosition(GC.tp, false, 0, false); snap()
+		L(string.format("GC GO %d %s selected=%s", GC.ph, q[2], table.concat(q[3], "+")))
+	end
+	if GC.t0 and not GC.rep and gt >= GC.t0 + 6 then
+		GC.rep = true; local r = ""
+		for _, n in ipairs(NAMES) do
+			local p, a = Squad_GetPosition(GC.s[n]), GC.p0[n]
+			r = r .. string.format(" %s: moved %.0f energy %.0f->%.0f;", n, math.sqrt((p.x - a.x) ^ 2 + (p.z - a.z) ^ 2), GC.e0[n], Squad_GetEnergy(GC.s[n]))
+		end
+		L(string.format("GC RESULT %d%s", GC.ph, r))
+		if GC.ph == table.getn(PH) then L("GC DONE") end
+	end
+end
+function GC_Tick() local ok, e = pcall(GC_Tick0); if not ok and not GC.err then GC.err = true; L("GC ERROR " .. tostring(e)) end end
+Rule_AddOneShot(GC_Setup, 3); Rule_AddInterval(GC_Tick, 0.5)
+L("groupcast test loaded")
