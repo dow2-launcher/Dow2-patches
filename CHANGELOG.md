@@ -4,6 +4,11 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.144 — 2026-12-24
+UpkeepFix 1 (new, store upkeepfix, experiment, off by default, Elite) - CHANGES THE SIMULATION
+- The engine keeps the upkeep as a running counter: a model bought above 30 population adds its whole upkeep, a lost model takes its whole upkeep off even if it was never counted. So the same army cost more or less depending on the order of buying and losing. Now the counter is computed again from the living army each time a model comes or goes: dearest models first, only for the population above the threshold, the last one for its part.
+- Deterministic (simulation state only, SSE sums in a fixed order). Every player of the match needs it, otherwise desync; the add-on is marked dangerous in the launcher.
+
 ## 0.2.143 — 2026-12-24
 GroupCast 1 (new, store groupcast, experiment, off by default, Elite)
 - One ability order reaches the whole selection where Elite gave the hero his own copy of a squad ability: the Warp Spider Exarch and Warp Spiders teleport together again, and the Farseer's Fleet of Foot also starts for her selected infantry that has it.

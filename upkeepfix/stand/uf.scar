@@ -1,0 +1,53 @@
+-- STAND ONLY (UpkeepFix): the same armies bought in different orders; upkeep = income with an army of 30 or less minus income now.
+local L = eliteai_log or (string and string.eliteai_log) or print
+local IG, SM = "sbps/pvp/race_imperial_guard/", "sbps/pvp/race_marine/"
+local G, B = IG .. "troops/ig_guardsmen_squad", IG .. "vehicles/ig_baneblade"
+local S, T, X, K = SM .. "troops/sm_scout_marine", SM .. "troops/sm_tactical_marine", SM .. "troops/sm_terminator", SM .. "troops/sm_librarian"
+-- name, buying order, which of them are lost afterwards
+local PH = {
+	{ "infantry then Baneblade", { G, G, G, G, G, B }, {} },
+	{ "Baneblade in the middle", { G, G, B, G, G, G }, {} },
+	{ "scouts tacs termis, scouts lost", { S, T, X }, { 1 } },
+	{ "tacs termis only", { T, X }, {} },
+	{ "librarian first", { K, G, G, G, G, G }, {} } }
+UF = { ph = 0, step = 0, sq = {}, t = 0 }
+local function req() return Player_GetResource(UF.P, RT_Requisition) end
+local function pop() return Player_GetCurrentPopulation(UF.P, CT_Personnel) end
+function UF_Setup()
+	UF.P = World_GetPlayerAt(1); local b = Player_GetStartingPosition(UF.P); local l = math.sqrt(b.x * b.x + b.z * b.z)
+	UF.b = b; UF.dx, UF.dz = -b.x / l, -b.z / l; UF.t = World_GetGameTime() + 2
+	pcall(Game_SetSimRate, 40)
+	L("UF READY pop " .. tostring(pop()))
+end
+local function spawn(bp, i)
+	local d, w = 25 + 9 * math.mod(i, 2), (i - 3) * 9
+	local p = World_Pos(UF.b.x + UF.dx * d + UF.dz * w, UF.b.y, UF.b.z + UF.dz * d - UF.dx * w)
+	return Squad_CreateAndSpawnToward(World_GetPropertyBagGroupID(bp), UF.P, 0, p, UF.b)
+end
+function UF_Tick0()
+	if not UF.P or UF.ph == nil then return end
+	local gt = World_GetGameTime(); if gt < UF.t then return end
+	local n = table.getn(PH)
+	if UF.step == 0 then                                   -- income with nothing taxed, 12 s
+		if UF.ph == 2 * n then UF.ph = nil; L("UF DONE"); return end
+		if UF.ph == n and not UF.sw then UF.sw = true; L("UF SWITCH"); UF.t = gt + 5; return end
+		UF.ph = UF.ph + 1; UF.q = PH[math.mod(UF.ph - 1, n) + 1]; UF.i = 0; UF.sq = {}
+		UF.base = UF.base or nil; UF.r0 = req(); UF.t0 = gt; UF.t = gt + 12; UF.step = 1
+	elseif UF.step == 1 then
+		UF.base = (req() - UF.r0) / (gt - UF.t0) * 60; UF.step = 2
+	elseif UF.step == 2 then                               -- buy one squad per tick
+		UF.i = UF.i + 1
+		if UF.q[2][UF.i] then UF.sq[UF.i] = spawn(UF.q[2][UF.i], UF.i); return end
+		for _, k in ipairs(UF.q[3]) do Squad_Destroy(UF.sq[k]); UF.sq[k] = false end
+		UF.step = 3; UF.t = gt + 2
+	elseif UF.step == 3 then UF.r0 = req(); UF.t0 = gt; UF.t = gt + 20; UF.step = 4
+	elseif UF.step == 4 then
+		local inc = (req() - UF.r0) / (gt - UF.t0) * 60
+		L(string.format("UF RESULT %s | %s | pop %d | income %.1f -> %.1f | upkeep %.1f", UF.ph > n and "ON" or "OFF", UF.q[1], pop(), UF.base, inc, UF.base - inc))
+		for i = 1, table.getn(UF.q[2]) do if UF.sq[i] then Squad_Destroy(UF.sq[i]) end end
+		UF.step = 0; UF.t = gt + 3
+	end
+end
+function UF_Tick() local ok, e = pcall(UF_Tick0); if not ok and UF.err ~= e then UF.err = e; L("UF ERROR " .. tostring(e)) end end
+Rule_AddOneShot(UF_Setup, 3); Rule_AddInterval(UF_Tick, 0.5)
+L("upkeepfix test loaded")

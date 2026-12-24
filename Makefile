@@ -35,6 +35,7 @@ all: $(OUT)/EliteMaps.dll
 all: $(OUT)/OverwatchOnce.dll
 all: $(OUT)/CtrlAttack.dll
 all: $(OUT)/GroupCast.dll
+all: $(OUT)/UpkeepFix.dll
 all: $(OUT)/SpeechStreakFix.dll
 all: $(OUT)/ParallelPose.dll
 all: $(OUT)/ParallelDraw.dll
@@ -216,6 +217,11 @@ $(OUT)/MoveLoopFix.dll: moveloopfix/moveloopfix.c | $(OUT)
 # before that order, a model in melee leaves it while its team packs up
 $(OUT)/RetreatNow.dll: retreatnow/retreatnow.c | $(OUT)
 	$(CC) $(CFLAGS) -shared -o $@ $< -static-libgcc
+
+# 24.12.2026: Upkeep fix (experiment, CHANGES THE SIMULATION - every player of a match needs it): the upkeep is counted from the
+# living army, dearest models first. SSE only: the float sum must be the same on every machine
+$(OUT)/UpkeepFix.dll: upkeepfix/upkeepfix.c | $(OUT)
+	$(CC) $(CFLAGS) -msse2 -mfpmath=sse -mstackrealign -shared -o $@ $< -static-libgcc
 
 # 03.11.2026: the game's own Continue after a custom game (host -> everyone back in the same room)
 $(OUT)/Continue.dll: continue/continue.c | $(OUT)
