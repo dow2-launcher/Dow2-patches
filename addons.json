@@ -1784,5 +1784,36 @@
       "fr": "Dans Elite, certains héros ont leur propre copie d'une capacité d'escouade : l'ordre commun n'était suivi que par le héros. Avec ce module, l'Exarque Araignée Spectrale et ses escouades se téléportent de nouveau ensemble, et la Prophétesse partage la course avec son infanterie. Seulement vos escouades sélectionnées ; les autres joueurs n'en ont pas besoin.",
       "de": "In Elite haben manche Helden eine eigene Kopie einer Truppfähigkeit, daher führte nur der Held den gemeinsamen Befehl aus. Mit diesem Add-on teleportieren sich der Warpspinnen-Exarch und die Warpspinnen-Trupps wieder gemeinsam, und die Runenprophetin teilt den Sprint mit ihrer Infanterie. Nur eigene ausgewählte Trupps; andere Spieler brauchen es nicht."
     }
+  },
+  "upkeepfix": {
+    "version": "1",
+    "dll": "UpkeepFix.dll",
+    "default": false,
+    "games": [
+      "elite"
+    ],
+    "category": "experiment",
+    "order": 1180,
+    "name": {
+      "en": "⚠ Upkeep fix",
+      "ru": "⚠ Upkeep fix",
+      "es": "⚠ Upkeep fix",
+      "fr": "⚠ Upkeep fix",
+      "de": "⚠ Upkeep fix"
+    },
+    "description": {
+      "en": "⚠ EVERY player in the lobby must have this turned on, otherwise the match desyncs. Upkeep now depends on what your army costs, not on the order you bought it in: the most expensive units are taxed first, and only for the population above 30. Without it, the same army can cost much more or less depending on the buying order. Replays made with it play only with it.",
+      "ru": "⚠ Должно быть включено у ВСЕХ, кто сейчас играет в лобби, иначе матч рассинхронизируется. Содержание армии теперь зависит от её стоимости, а не от порядка покупки: первыми облагаются самые дорогие юниты и только за население сверх 30. Без дополнения одна и та же армия обходится дороже или дешевле в зависимости от порядка покупки. Реплеи с ним смотрятся только с ним.",
+      "es": "⚠ Deben tenerlo activado TODOS los jugadores de la sala; si no, la partida se desincroniza. El mantenimiento depende ahora de lo que cuesta tu ejército y no del orden de compra: primero pagan las unidades más caras y solo por la población por encima de 30. Sin él, el mismo ejército cuesta más o menos según el orden de compra. Sus replays solo se ven con él.",
+      "fr": "⚠ TOUS les joueurs du salon doivent l'avoir activé, sinon la partie se désynchronise. L'entretien dépend désormais du coût de l'armée et non de l'ordre d'achat : les unités les plus chères sont taxées d'abord, et seulement pour la population au-dessus de 30. Sans lui, la même armée coûte plus ou moins selon l'ordre d'achat. Ses replays ne se lisent qu'avec.",
+      "de": "⚠ ALLE Spieler in der Lobby müssen es eingeschaltet haben, sonst gibt es einen Desync. Der Unterhalt hängt jetzt vom Wert der Armee ab, nicht von der Kaufreihenfolge: die teuersten Einheiten werden zuerst besteuert und nur für die Bevölkerung über 30. Ohne das Add-on kostet dieselbe Armee je nach Kaufreihenfolge mehr oder weniger. Replays damit laufen nur mit."
+    },
+    "danger": {
+      "en": "Changes the game: every player in the lobby must have it on. If even one player does not, the match desyncs and does not count.",
+      "ru": "Меняет игру: должно быть включено у всех, кто сейчас играет в лобби. Если хотя бы у одного выключено, будет рассинхрон и матч не засчитается.",
+      "es": "Cambia el juego: todos los jugadores de la sala deben tenerlo activado. Si falta en uno solo, la partida se desincroniza y no cuenta.",
+      "fr": "Modifie le jeu : tous les joueurs du salon doivent l'avoir activé. S'il manque chez un seul, la partie se désynchronise et ne compte pas.",
+      "de": "Ändert das Spiel: alle Spieler in der Lobby müssen es eingeschaltet haben. Fehlt es auch nur bei einem, gibt es einen Desync und das Match zählt nicht."
+    }
   }
 }
