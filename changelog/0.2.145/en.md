@@ -1,0 +1,2 @@
+0.2.145
+- New AI 44. All eight races now play the new way, not only Orks and Space Marines: Chaos, Eldar, Imperial Guard, Tyranids, Tau and Grey Knights joined. Chaos and Tyranids are the strongest, Imperial Guard is still weak. Orks and Space Marines play as in version 43. The new races were tested in a simulator only - reports from real matches are welcome. In multiplayer everyone needs this version.
