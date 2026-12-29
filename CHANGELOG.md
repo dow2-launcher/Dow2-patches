@@ -4,6 +4,11 @@ Every version gets an entry here before it reaches `main`. CI then tags `vX.Y.Z`
 version (`X.Y.0`) it also publishes a GitHub Release with the DLLs and the entries since the previous `X.Y.0`.
 The version of the set lives only in `VERSION`; each DLL still writes its own version to its log.
 
+## 0.2.145 — 2026-12-29
+New AI 44 (store newai, step 24)
+- New AI 44. All eight races now play the new way, not only Orks and Space Marines: Chaos, Eldar, Imperial Guard, Tyranids, Tau and Grey Knights joined. Chaos and Tyranids are the strongest, Imperial Guard is still weak. Orks and Space Marines play as in version 43. The new races were tested in a simulator only - reports from real matches are welcome. In multiplayer everyone needs this version.
+- default.ai and elite.scar (the table of ability numbers 100-151 for the new races) change; the DLL does not. `[Lua] Brain_Races=orks,space_marines` puts the other six races back on the old layer.
+
 ## 0.2.144 — 2026-12-24
 UpkeepFix 1 (new, store upkeepfix, experiment, off by default, Elite) - CHANGES THE SIMULATION
 - The engine keeps the upkeep as a running counter: a model bought above 30 population adds its whole upkeep, a lost model takes its whole upkeep off even if it was never counted. So the same army cost more or less depending on the order of buying and losing. Now the counter is computed again from the living army each time a model comes or goes: dearest models first, only for the population above the threshold, the last one for its part.

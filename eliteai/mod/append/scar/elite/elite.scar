@@ -52,6 +52,11 @@ end
 -- sits in one); 5 = capture the strategic
 -- point at x,y,z (the entity is looked up near the position); 100+k = squad ability k at x,y,z; 200+k = squad ability k on
 -- the squad with world id x. k = index in EliteAI_MECH_ABILITIES - THE SAME NUMBERING as ABIL in mechanics.ai (keep in sync).
+-- Brain step 24, THE SECOND HUNDRED (k = 100-199, the same table): 800+(k-100) = ability k at x,y,z; 900+(k-100) = ability
+-- k on the squad with world id x, and with x = 0 on the caster itself. Every number below 100 keeps its modes 100+k /
+-- 200+k / 300+k. 400-599 are the player's abilities (EliteAI_GlobCast), 600-799 netorder.ai's own (never queued here).
+-- A base mode stays below 1000: + 1000 / + 2000 / + 3000 are netorder.ai's marks, and EliteAI.dll hands this side only a
+-- marked order (>= 1000) in a network game.
 -- Ability ids are resolved lazily (World_GetPropertyBagGroupID, as unitstats v3) - an unused race's abilities are never looked up.
 EliteAI_MECH_ABILITIES = {
 	[1] = "ability/pvp/race_marine/sm_repair_pvp",
@@ -152,6 +157,10 @@ EliteAI_MECH_ABILITIES = {
 	[77] = "ability/pvp/race_ork/kommandos/ork_damage_target_knockdownambush",
 	[78] = "ability/pvp/race_ork/kommandos/ork_debuff_aoe_smokebomb",
 	[79] = "ability/pvp/race_ork/painboy/ork_git_sauce",   -- (brain step 13: the painboy's heal)
+	-- 80-82 (brain step 24, chaos marines - mod/brain/61_race_csm.ai): one cast a hero. Free after them: 83-87, 94, 97.
+	[80] = "ability/pvp/race_chaos/sorceror/csm_damage_aoe_doombolt",
+	[81] = "ability/pvp/race_chaos/chaos_lord/csm_damage_aoe_attack",
+	[82] = "ability/pvp/race_chaos/plaguemarine_hero/csm_blight_immobilize_aoe_blightgrenade",
 	-- (step SM-1, space marines: numbered from 99 down - the next ork ability takes 74; k stays below 100)
 	-- 88-91 (brain step 17): the sternguard veterans' ammunition - a toggle on the squad itself (300 + k); the brain names the
 	-- one for the target it shoots at (65_race_sm.ai SM.ammo), the engine's own tactic for them is refused (90_boot.ai)
@@ -165,6 +174,73 @@ EliteAI_MECH_ABILITIES = {
 	[96] = "ability/pvp/race_marine/force_commander/sm_teleport_target_pack",
 	[98] = "ability/pvp/race_marine/assault_marine/sm_damage_aoe_mercilessstrike",
 	[99] = "ability/pvp/race_marine/tactical_squad/sm_and_they_shall_know_no_fear",
+	-- 100-199 (brain step 24): THE SECOND HUNDRED. A number from 100 on goes by the modes 800+(k-100) at a place and
+	-- 900+(k-100) on a squad / on itself (x = 0); the brain asks Brain.cast_mode(kind, k). A new race numbers from 100 up.
+	-- 100-111 (brain step 24, eldar - mod/brain/62_race_eld.ai): the heroes' own casts and those of their wargear, the warp
+	-- spiders' teleport, the banshees' shout. Old numbers of the race: 5 (repair), 12 (the autarch's jump), 16 (plasma grenade).
+	[100] = "ability/pvp/race_eldar/warlock/eld_damage_aoe_destructor",
+	[101] = "ability/pvp/race_eldar/farseer/eld_buff_target_guide",
+	[102] = "ability/pvp/race_eldar/warpspider_hero/eld_teleport_target_warpspider_exarch",
+	[103] = "ability/pvp/race_eldar/warpspider/eld_teleport_target_warpspider",
+	[104] = "ability/pvp/race_eldar/banshee/eld_debuff_aoe_suppress",
+	[105] = "ability/pvp/race_eldar/farseer/eld_debuff_target_doom",
+	[106] = "ability/pvp/race_eldar/warlock/eld_dot_aoe_immolate",
+	[107] = "ability/pvp/race_eldar/farseer/eld_buff_target_fortune",
+	[108] = "ability/pvp/race_eldar/farseer/eld_damage_target_mindwar",
+	[109] = "ability/pvp/race_eldar/warlock/eld_heal_target_channel",
+	[110] = "ability/pvp/race_eldar/warlock/eld_buff_self_invincibility",
+	[111] = "ability/pvp/race_eldar/warpspider_hero/eld_immobilize_target_entangle",
+	-- (step 24, imperial guard: 112-118)
+	[112] = "ability/pvp/race_imperial_guard/sentinel/ig_sentinel_active_stomp",
+	[113] = "ability/pvp/race_imperial_guard/commander/ig_commander_self_aoe_for_the_emp",
+	[114] = "ability/pvp/race_imperial_guard/inquisitor/ig_inquisitor_targeted_hammer",
+	[115] = "ability/pvp/race_imperial_guard/commissar_lord/ig_commissar_lord_battlecry",
+	[116] = "ability/pvp/race_imperial_guard/spotter_squad/ig_mortar_shell",
+	[117] = "ability/pvp/race_imperial_guard/stormtrooper_squad/ig_damage_aoe_grenade",
+	[118] = "ability/pvp/race_imperial_guard/ogryn_squad/ig_ogryn_targeted_charge",
+	[119] = "ability/pvp/race_imperial_guard/spotter_squad/ig_mortar_shell_t2",
+	-- (step 24, tyranids: 120-126 - mod/brain/64_race_tyr.ai. Old numbers of the race: 11 the raveners' jump, 26 bioplasma, 27 the lictor's leap, 28 flesh hook)
+	[120] = "ability/pvp/race_tyranid/termagaunt/tyr_debuff_target_crippling",
+	[121] = "ability/pvp/race_tyranid/hive_tyrant/tyr_damage_aoe_roar",
+	[122] = "ability/pvp/race_tyranid/hive_tyrant/tyr_buff_self_invincibility",
+	[123] = "ability/pvp/race_tyranid/genestealer/tyr_adrenal_rush",
+	[124] = "ability/pvp/race_tyranid/tyrant_guard/tyr_damage_aoe_charge",
+	[125] = "ability/pvp/race_tyranid/hive_tyrant/tyr_damage_aoe_charge",
+	[126] = "ability/pvp/race_tyranid/lictor_hero/tyr_knockback_aoe_scyth",
+	-- (the check of the tyranids: 127 the spore mines let go of their gas - 64_race_tyr.ai, Brain_TyrMines)
+	[127] = "ability/pvp/race_tyranid/spore_mine/tyr_detonate_spore",
+	-- (step 24, the tau - 65_race_tau.ai: 128 the vespids' jump, 129 the ethereal's invocation of stone on a squad of ours, 130 its own shield,
+	-- 131 the kroot's poisoned blades, 132 the stealth suits' field, 133 the fire warriors' pulse grenade of their leader, 134 the knarloc's charge,
+	-- 135 the pathfinders' photon grenade once their leader stands: his model carries another ability than theirs)
+	[128] = "ability/pvp/race_tau/vespids/tau_vespid_jump",
+	[129] = "ability/pvp/race_tau/ethereal/tau_buff_ally_stone",
+	[130] = "ability/pvp/race_tau/ethereal/tau_buff_self_shield",
+	[131] = "ability/pvp/race_tau/kroot_carnivores/tau_kroot_poisoned_blades",
+	[132] = "ability/pvp/race_tau/stealthsuits/tau_buff_self_infiltrate",
+	[133] = "ability/pvp/race_tau/fire_warriors/tau_fw_pulse_grenade",
+	[134] = "ability/pvp/race_tau/knarloc/tau_knarloc_charge",
+	[135] = "ability/pvp/race_tau/pathfinders/tau_slow_grenade_upgraded",
+	-- (step 24, the grey knights - 66_race_gk.ai: 136 / 137 the strike squad's banishment without and with its justicar (two abilities), 138 the
+	-- interceptors' teleport, 139 the brother-captain's hammerhand, 140 the eversor's psychon, 141 the daemonhunter's rift, 142 the eversor's charge
+	-- of the assault armour, 143 his killzone of the eviscerator, 144 the purifiers' cleansing flame, 145 the dreadnought's fist, 146 the storm
+	-- troopers' fanaticism of their acolyte, 147 the operatives' infiltration, 148 the terminators' teleport, 149 the daemonhunter's brain mines,
+	-- 150 his rites of exorcism of the banishing cloak, 151 his retribution of the force rod)
+	[136] = "ability/pvp/race_grey_knights/strike_squad/gk_damage_aoe_banishment",
+	[137] = "ability/pvp/race_grey_knights/strike_squad/gk_damage_aoe_banishment_improved",
+	[138] = "ability/pvp/race_grey_knights/interceptor_squad/gk_teleport",
+	[139] = "ability/pvp/race_grey_knights/brother_captain/gk_buff_self_hammer",
+	[140] = "ability/pvp/race_grey_knights/eversor/gk_buff_self_psychon",
+	[141] = "ability/pvp/race_grey_knights/daemonhunter/gk_debuff_aoe_rift_tear",
+	[142] = "ability/pvp/race_grey_knights/eversor/gk_damage_aoe_charge_eversor",
+	[143] = "ability/pvp/race_grey_knights/eversor/gk_debuff_aoe_killzone",
+	[144] = "ability/pvp/race_grey_knights/purifiers/gk_cleansing_flame",
+	[145] = "ability/pvp/race_grey_knights/dreadnought/gk_stun_aoe_fist",
+	[146] = "ability/pvp/race_grey_knights/storm_troopers/gk_buff_self_fanaticism",
+	[147] = "ability/pvp/race_grey_knights/operatives/gk_buff_self_infiltrate",
+	[148] = "ability/pvp/race_grey_knights/terminators/gk_teleport_target_terminators",
+	[149] = "ability/pvp/race_grey_knights/daemonhunter/gk_spawn_empyrean_brain_mines",
+	[150] = "ability/pvp/race_grey_knights/daemonhunter/gk_debuff_target_rites_of_exorcism",
+	[151] = "ability/pvp/race_grey_knights/daemonhunter/gk_damage_aoe_retribution",
 }
 EliteAI_MechAbilityIDs = {}
 local function mech_ability(k)
@@ -204,11 +280,18 @@ local function mech_order(sg, sq, m, x, y, z, sent)
 	if sent and m < 100 and m ~= 6 then return end
 	-- branch brain (mod/brain/00_core.ai Brain.ORD): 300+k = ability k cast by the squad on itself (Cmd_SquadAbility,
 	-- command.scar:1908); 8 = a melee attack on the squad x (Cmd_AttackMeleeSGroup, command.scar:808). Only the brain sends them.
+	-- brain step 24: the second hundred of abilities - 800+j at a place, 900+j on the squad x or (x = 0) on itself. The mode is
+	-- rewritten into the old one's kind (m) and the ability's number (k); the commands below are the same.
+	local k = nil
+	if m >= 900 and m < 1000 then k = m - 800; m = ((tonumber(x) or 0) == 0) and 300 or 200
+	elseif m >= 800 and m < 900 then k = m - 700; m = 100
+	elseif m >= 400 then return end                                             -- (400-799: not a squad's cast; nothing was done for them before either)
 	if m >= 300 then
-		local abid = mech_ability(m - 300)
+		k = k or (m - 300)
+		local abid = mech_ability(k)
 		if abid then
 			if not sent then Cmd_SquadAbility(sg, abid, false) end
-			if EliteAI_CastWatch ~= nil then EliteAI_CastWatch(sq, m - 300, abid, "self") end   -- (after the real order, in its own guard)
+			if EliteAI_CastWatch ~= nil then EliteAI_CastWatch(sq, k, abid, "self") end   -- (after the real order, in its own guard)
 		end
 		return
 	end
@@ -241,9 +324,10 @@ local function mech_order(sg, sq, m, x, y, z, sent)
 				Cmd_AttackSGroup(sg, tg)                                      -- command.scar:685
 			end
 		else
-			local abid = mech_ability(m - 200)
+			k = k or (m - 200)
+			local abid = mech_ability(k)
 			if abid and not sent then Cmd_Ability(sg, abid, tsq, false) end              -- command.scar:1863 (squad target -> Cmd_SquadAbilitySquad)
-			if abid and EliteAI_CastWatch ~= nil then EliteAI_CastWatch(sq, m - 200, abid, "squad", tsq) end
+			if abid and EliteAI_CastWatch ~= nil then EliteAI_CastWatch(sq, k, abid, "squad", tsq) end
 		end
 	elseif m == 5 then
 		local pos = World_Pos(tonumber(x), tonumber(y), tonumber(z))
@@ -323,9 +407,10 @@ local function mech_order(sg, sq, m, x, y, z, sent)
 			_log("MECH unload: the squad is not in a building here", Squad_GetGameID(sq), "Squad_IsInHoldEntity", type(Squad_IsInHoldEntity))
 		end
 	elseif m >= 100 then
-		local abid = mech_ability(m - 100)
+		k = k or (m - 100)
+		local abid = mech_ability(k)
 		if abid and not sent then Cmd_SquadAbilityPos(sg, abid, World_Pos(tonumber(x), tonumber(y), tonumber(z)), false) end   -- command.scar:1930, autarch.scar:38
-		if abid and EliteAI_CastWatch ~= nil then EliteAI_CastWatch(sq, m - 100, abid, "pos") end
+		if abid and EliteAI_CastWatch ~= nil then EliteAI_CastWatch(sq, k, abid, "pos") end
 	end
 end
 
